@@ -113,7 +113,9 @@ class LailaPlayerModule : Module() {
       }
 
       override fun onPlayerError(error: PlaybackException) {
-        sendEvent("onError", mapOf("code" to error.errorCodeName, "message" to describe(error)))
+        // The snapshot already carries `playerError` with redaction; emit the
+        // same state channel instead of maintaining a second error event.
+        controller?.let { refresh(it, emit = true) }
       }
     }
 
@@ -127,7 +129,7 @@ class LailaPlayerModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("LailaPlayer")
 
-    Events("onState", "onAutoAdvance", "onRemoteNext", "onRemotePrevious", "onError")
+    Events("onState", "onAutoAdvance", "onRemoteNext", "onRemotePrevious")
 
     AsyncFunction("setup") { promise: Promise -> connect(promise) }.runOnQueue(Queues.MAIN)
 
@@ -138,14 +140,6 @@ class LailaPlayerModule : Module() {
       val index = startIndex.coerceIn(0, items.size - 1)
       c.setMediaItems(items.map(::toMediaItem), index, 0L)
       c.prepare()
-    }.runOnQueue(Queues.MAIN)
-
-    AsyncFunction("removeQueueItem") { index: Int, mediaId: String ->
-      val c = controller ?: return@AsyncFunction
-      if (index !in 0 until c.mediaItemCount) return@AsyncFunction
-      if (c.getMediaItemAt(index).mediaId != mediaId) return@AsyncFunction
-      c.removeMediaItem(index)
-      refresh(c, emit = true)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("syncQueue") { items: List<QueueItem>, activeIndex: Int ->
@@ -316,7 +310,7 @@ class LailaPlayerModule : Module() {
         positionMs = c.currentPosition.coerceAtLeast(0),
         atRealtimeMs = SystemClock.elapsedRealtime(),
         speed = c.playbackParameters.speed,
-        durationMs = c.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
+        durationMs = durationHint(c),
         bufferedMs = c.bufferedPosition.coerceAtLeast(0),
         error = c.playerError?.let(::describe),
       )
@@ -373,6 +367,19 @@ private fun toMediaItem(item: QueueItem): MediaItem {
       MediaItem.RequestMetadata.Builder().setMediaUri(uri).setExtras(extras).build(),
     )
     .build()
+}
+
+/**
+ * ExoPlayer reports C.TIME_UNSET for transcodes whose length is not known yet.
+ * The media item metadata carries the track duration, so use it as a hint
+ * until the decoder knows better. This keeps the fallback natively where the
+ * active item lives instead of mirroring queue state in JS.
+ */
+private fun durationHint(c: MediaController): Long {
+  val reported = c.duration
+  if (reported != C.TIME_UNSET && reported > 0) return reported
+  val hint = c.currentMediaItem?.mediaMetadata?.durationMs ?: C.TIME_UNSET
+  return if (hint != C.TIME_UNSET && hint > 0) hint else 0
 }
 
 /** Error text for JS: Media3 code name plus message, with auth params redacted. */

@@ -50,12 +50,6 @@ export interface AudioEngine {
   /** Optional: load several items so the OS sees next/previous availability. */
   setQueue?: (sources: AudioSource[], startIndex: number) => Promise<void>;
   /**
-   * Optional: drop one item from the OS queue without reloading the current
-   * track. `mediaId` guards against a stale native queue: the item is only
-   * removed when that id still sits at the index.
-   */
-  removeQueueItem?: (index: number, mediaId: string) => Promise<void>;
-  /**
    * Optional: align the OS-facing queue with the store's effective queue
    * (queue order with Up Next spliced after the current track) without
    * reloading the item that is currently playing.

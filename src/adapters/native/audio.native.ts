@@ -1,4 +1,3 @@
-import { resolveDuration } from '@/core/audio/duration';
 import type {
   AudioEngine,
   AudioListener,
@@ -33,22 +32,8 @@ function toQueueItem(source: AudioSource): LailaQueueItem {
   };
 }
 
-function headersKey(headers: Record<string, string> | undefined): string {
-  if (!headers) return '';
-  return Object.entries(headers)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, value]) => `${name}=${value}`)
-    .join('&');
-}
-
-function sourceKey(sources: AudioSource[]): string {
-  return sources
-    .map((source) => `${source.id}\u0000${source.url}\u0000${headersKey(source.headers)}`)
-    .join('\u0001');
-}
-
-function mapStatus(snapshot: LailaSnapshot, error: string | undefined): AudioStatus {
-  if (error || snapshot.error) return 'error';
+function mapStatus(snapshot: LailaSnapshot): AudioStatus {
+  if (snapshot.error) return 'error';
   if (snapshot.state === 'buffering') return 'loading';
   if (snapshot.state === 'ended') return 'ended';
   if (snapshot.state === 'ready') return snapshot.playing ? 'playing' : 'paused';
@@ -59,11 +44,6 @@ export class NativeAudioEngine implements AudioEngine {
   private listeners = new Set<AudioListener>();
   private subscriptions: { remove: () => void }[] = [];
   private setupPromise: Promise<void> | null = null;
-  private sources: AudioSource[] = [];
-  private queueKey = '';
-  private lastIndex = 0;
-  private lastError: string | undefined;
-  private pendingSeek: number | null = null;
   private remoteHandlers: AudioRemoteHandlers | null = null;
   private autoAdvanceHandler:
     | ((transition: AutoAdvanceTransition) => AutoAdvanceDecision)
@@ -78,24 +58,15 @@ export class NativeAudioEngine implements AudioEngine {
 
   private snapshot(): AudioState {
     if (!lailaPlayer) {
-      return {
-        status: this.lastError ? 'error' : 'idle',
-        position: 0,
-        duration: 0,
-        buffered: 0,
-        error: this.lastError,
-      };
+      return { status: 'idle', position: 0, duration: 0, buffered: 0 };
     }
     const raw = lailaPlayer.getSnapshot();
-    const error = this.lastError ?? raw.error ?? undefined;
     return {
-      status: mapStatus(raw, error),
+      status: mapStatus(raw),
       position: raw.position,
-      // Transcodes report C.TIME_UNSET (0 here) until the decoder knows the
-      // length; the queue metadata is the better answer until then.
-      duration: resolveDuration(raw.duration, this.sources[this.lastIndex]?.duration),
+      duration: raw.duration,
       buffered: raw.buffered,
-      error,
+      error: raw.error ?? undefined,
     };
   }
 
@@ -108,22 +79,13 @@ export class NativeAudioEngine implements AudioEngine {
   private ensureListeners(): void {
     if (this.subscriptions.length > 0 || !lailaPlayer) return;
     this.subscriptions = [
-      lailaPlayer.addListener('onState', () => {
-        this.flushPendingSeek();
-        this.emit();
-      }),
+      lailaPlayer.addListener('onState', () => this.emit()),
       lailaPlayer.addListener('onAutoAdvance', ({ mediaId, index, reason }) => {
-        const byId = mediaId
-          ? this.sources.findIndex((source) => source.id === mediaId)
-          : -1;
-        const nativeIndex =
-          typeof index === 'number' && index >= 0 ? index : byId;
-        if (byId >= 0) this.lastIndex = byId;
         this.emit();
         const decision =
           this.autoAdvanceHandler?.({
             mediaId,
-            index: nativeIndex >= 0 ? nativeIndex : undefined,
+            index: typeof index === 'number' && index >= 0 ? index : undefined,
             reason,
           }) ?? 'keep';
         if (decision === 'takeover') void lailaPlayer?.pause().catch(() => undefined);
@@ -134,31 +96,7 @@ export class NativeAudioEngine implements AudioEngine {
       lailaPlayer.addListener('onRemotePrevious', () => {
         void this.remoteHandlers?.previous?.();
       }),
-      lailaPlayer.addListener('onError', ({ message }) => {
-        this.lastError = message;
-        this.emit();
-      }),
     ];
-  }
-
-  private isReady(): boolean {
-    if (!lailaPlayer) return false;
-    const state = lailaPlayer.getSnapshot().state;
-    return state === 'ready' || state === 'ended';
-  }
-
-  private flushPendingSeek(): void {
-    if (this.pendingSeek === null || !this.isReady()) return;
-    const position = this.pendingSeek;
-    this.pendingSeek = null;
-    void this.nativePlayer.seekTo(position);
-  }
-
-  private async waitForReady(timeoutMs = 1200): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline && !this.isReady()) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
   }
 
   private async ensureSetup(): Promise<void> {
@@ -168,7 +106,11 @@ export class NativeAudioEngine implements AudioEngine {
       this.setupPromise = (async () => {
         await lailaPlayer.setup();
         await lailaPlayer.setRemoteHandling(true);
-      })();
+      })().catch((error) => {
+        // A failed controller connection must not poison every later call.
+        this.setupPromise = null;
+        throw error;
+      });
     }
     await this.setupPromise;
   }
@@ -181,49 +123,15 @@ export class NativeAudioEngine implements AudioEngine {
     await this.ensureSetup();
     if (sources.length === 0) return;
     const index = Math.max(0, Math.min(startIndex, sources.length - 1));
-    const key = sourceKey(sources);
-    if (key === this.queueKey && index === this.lastIndex) return;
-    const sameTrack =
-      this.queueKey !== '' &&
-      key !== this.queueKey &&
-      sources.length === this.sources.length &&
-      sources[index]?.id === this.sources[index]?.id;
-    this.sources = sources;
-    this.queueKey = key;
-    this.lastIndex = index;
-    this.lastError = undefined;
-    this.pendingSeek = null;
+    // Always hand the queue to the native player. The same URL can still be a
+    // retry after an error, and the native side must re-prepare in that case.
     await this.nativePlayer.setQueue(sources.map(toQueueItem), index);
-    // A server/header switch rebuilds the same track. Wait until the new media
-    // item is ready so the following seek is not overwritten by prepare().
-    if (sameTrack) await this.waitForReady();
-  }
-
-  async removeQueueItem(index: number, mediaId: string): Promise<void> {
-    await this.ensureSetup();
-    this.ensureListeners();
-    const current = this.sources[index];
-    if (!current || current.id !== mediaId) return;
-    await this.nativePlayer.removeQueueItem(index, mediaId);
-    this.sources = this.sources.filter((_, position) => position !== index);
-    if (this.lastIndex > index) this.lastIndex -= 1;
-    this.emit();
   }
 
   async syncQueue(sources: AudioSource[], activeIndex: number): Promise<void> {
     await this.ensureSetup();
-    if (sources.length === 0) {
-      this.sources = [];
-      this.queueKey = '';
-      this.lastIndex = 0;
-      await this.nativePlayer.syncQueue([], -1);
-      this.emit();
-      return;
-    }
-    const index = Math.max(0, Math.min(activeIndex, sources.length - 1));
-    this.sources = sources;
-    this.queueKey = sourceKey(sources);
-    this.lastIndex = index;
+    const index =
+      sources.length === 0 ? -1 : Math.max(0, Math.min(activeIndex, sources.length - 1));
     await this.nativePlayer.syncQueue(sources.map(toQueueItem), index);
     this.emit();
   }
@@ -231,10 +139,7 @@ export class NativeAudioEngine implements AudioEngine {
   async skipToIndex(index: number, mediaId: string): Promise<boolean> {
     await this.ensureSetup();
     const skipped = await this.nativePlayer.skipToIndex(index, mediaId);
-    if (skipped) {
-      this.lastIndex = index;
-      this.emit();
-    }
+    if (skipped) this.emit();
     return skipped;
   }
 
@@ -245,7 +150,6 @@ export class NativeAudioEngine implements AudioEngine {
 
   async play(): Promise<void> {
     await this.ensureSetup();
-    this.lastError = undefined;
     await this.nativePlayer.play();
   }
 
@@ -256,11 +160,8 @@ export class NativeAudioEngine implements AudioEngine {
 
   async seek(position: number): Promise<void> {
     await this.ensureSetup();
-    if (!this.isReady()) {
-      this.pendingSeek = position;
-      return;
-    }
-    this.pendingSeek = null;
+    // Media3 keeps a seek issued before the item is ready and applies it after
+    // prepare, so the adapter does not need its own pending-seek state.
     await this.nativePlayer.seekTo(position);
     this.emit();
   }
@@ -320,9 +221,6 @@ export class NativeAudioEngine implements AudioEngine {
     this.subscriptions = [];
     this.remoteHandlers = null;
     this.autoAdvanceHandler = null;
-    this.pendingSeek = null;
-    this.sources = [];
-    this.queueKey = '';
     if (lailaPlayer) await this.nativePlayer.destroy().catch(() => undefined);
   }
 }

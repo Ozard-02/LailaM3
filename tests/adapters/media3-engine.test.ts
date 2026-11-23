@@ -12,6 +12,8 @@ const { fake, state } = vi.hoisted(() => {
     setRemoteHandling: vi.fn(async () => undefined),
     play: vi.fn(async () => undefined),
     pause: vi.fn(async () => undefined),
+    seekTo: vi.fn(async () => undefined),
+    setVolume: vi.fn(async () => undefined),
     destroy: vi.fn(async () => undefined),
     getSnapshot: vi.fn(),
     addListener: vi.fn((event: string, listener: (payload?: unknown) => void) => {
@@ -90,11 +92,11 @@ describe('media3 native adapter', () => {
     );
   });
 
-  it('does not rebuild an unchanged queue', async () => {
+  it('hands the same queue to native again so a retry can re-prepare', async () => {
     const engine = new NativeAudioEngine();
     await engine.setQueue([source('a'), source('b')], 1);
     await engine.setQueue([source('a'), source('b')], 1);
-    expect(fake.setQueue).toHaveBeenCalledTimes(1);
+    expect(fake.setQueue).toHaveBeenCalledTimes(2);
   });
 
   it('routes remote and auto transitions to the store handlers', async () => {
@@ -173,17 +175,27 @@ describe('media3 native adapter', () => {
     state.raw = { ...state.raw, state: 'ended' };
     expect((await engine.getState()).status).toBe('ended');
 
-    fake.emit('onError', { code: 'ERROR_CODE_IO', message: 'stream failed' });
+    state.raw = { ...state.raw, error: 'ERROR_CODE_IO: stream failed' };
     expect(await engine.getState()).toMatchObject({
       status: 'error',
-      error: 'stream failed',
+      error: 'ERROR_CODE_IO: stream failed',
     });
+
+    state.raw = { ...state.raw, state: 'ready', error: null };
+    expect((await engine.getState()).status).toBe('paused');
   });
 
-  it('falls back to the track duration when the native duration is unknown', async () => {
+  it('seeks through native without JS pending state', async () => {
+    const engine = new NativeAudioEngine();
+    await engine.setQueue([source('a')], 0);
+    await engine.seek(42);
+    expect(fake.seekTo).toHaveBeenCalledWith(42);
+  });
+
+  it('passes the native duration through', async () => {
     const engine = new NativeAudioEngine();
     await engine.setQueue([{ ...source('a'), duration: 241 }], 0);
-    state.raw = { ...state.raw, state: 'ready', duration: 0 };
+    state.raw = { ...state.raw, state: 'ready', duration: 241 };
     expect((await engine.getState()).duration).toBe(241);
   });
 

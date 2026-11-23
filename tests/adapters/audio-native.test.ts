@@ -8,7 +8,6 @@ const { fake } = vi.hoisted(() => {
     setup: vi.fn(async () => undefined),
     setQueue: vi.fn(async () => undefined),
     syncQueue: vi.fn(async () => undefined),
-    removeQueueItem: vi.fn(async () => undefined),
     skipToIndex: vi.fn(async () => true),
     setRepeatMode: vi.fn(async () => undefined),
     setRemoteHandling: vi.fn(async () => undefined),
@@ -65,9 +64,10 @@ describe('NativeAudioEngine auto-advance', () => {
     expect(fake.pause).not.toHaveBeenCalled();
   });
 
-  it('derives the index when the native event omits it', () => {
+  it('leaves the index undefined when the native event omits it', () => {
     fake.emit('onAutoAdvance', { mediaId: 'b', reason: 'auto' });
-    expect(decisions[0]).toMatchObject({ mediaId: 'b', index: 1, reason: 'auto' });
+    expect(decisions[0]).toMatchObject({ mediaId: 'b', reason: 'auto' });
+    expect(decisions[0]?.index).toBeUndefined();
   });
 
   it('keeps repeat transitions on the same item without pausing', () => {

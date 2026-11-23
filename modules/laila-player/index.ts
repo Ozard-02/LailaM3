@@ -22,11 +22,6 @@ export interface LailaSnapshot {
   error: string | null;
 }
 
-export interface LailaErrorEvent {
-  code: string;
-  message: string;
-}
-
 export type LailaAutoAdvanceReason = 'auto' | 'repeat';
 
 export interface LailaPlayerEvents {
@@ -38,7 +33,6 @@ export interface LailaPlayerEvents {
   }) => void;
   onRemoteNext: () => void;
   onRemotePrevious: () => void;
-  onError: (event: LailaErrorEvent) => void;
 }
 
 type Subscription = { remove: () => void };
@@ -46,7 +40,6 @@ type Subscription = { remove: () => void };
 interface LailaPlayerModule {
   setup(): Promise<void>;
   setQueue(items: LailaQueueItem[], startIndex: number): Promise<void>;
-  removeQueueItem(index: number, mediaId: string): Promise<void>;
   /** Align the native queue without reloading the active item. */
   syncQueue(items: LailaQueueItem[], activeIndex: number): Promise<void>;
   /** Skip to an item when that id still sits at the index. */

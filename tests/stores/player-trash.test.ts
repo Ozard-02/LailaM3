@@ -11,7 +11,7 @@ import { useSettingsStore } from '@/stores/settings';
 const mocks = vi.hoisted(() => ({
   load: vi.fn(async () => undefined),
   setQueue: vi.fn(async () => undefined),
-  removeQueueItem: vi.fn(async (_index: number, _mediaId: string) => undefined),
+  syncQueue: vi.fn(async (_sources: { id: string }[], _index: number) => undefined),
   play: vi.fn(async () => undefined),
   pause: vi.fn(async () => undefined),
   seek: vi.fn(async () => undefined),
@@ -31,7 +31,7 @@ vi.mock('@/services/audio', () => ({
   audioEngine: {
     load: mocks.load,
     setQueue: mocks.setQueue,
-    removeQueueItem: mocks.removeQueueItem,
+    syncQueue: mocks.syncQueue,
     play: mocks.play,
     pause: mocks.pause,
     seek: mocks.seek,
@@ -79,6 +79,11 @@ function queueState(ids: string[], index: number): QueueState {
   };
 }
 
+function syncedQueue(): { ids: string[]; index: number } | null {
+  const call = mocks.syncQueue.mock.calls.at(-1);
+  return call ? { ids: call[0].map((item) => item.id), index: call[1] } : null;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   useAuthStore.setState({ server });
@@ -106,7 +111,8 @@ describe('trashTrack playback continuity', () => {
     const pauses = mocks.pause.mock.calls.length;
     await usePlayerStore.getState().trashTrack(2);
 
-    expect(mocks.removeQueueItem).toHaveBeenCalledWith(2, 'c');
+    expect(syncedQueue()).toEqual({ ids: ['a', 'b'], index: 0 });
+    expect(mocks.syncQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).not.toHaveBeenCalled();
     expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.seek).not.toHaveBeenCalled();
@@ -120,6 +126,19 @@ describe('trashTrack playback continuity', () => {
     expect(usePlayerStore.getState().position).toBe(42);
   });
 
+  it('mirrors a removal even when the player is idle', async () => {
+    usePlayerStore.setState({
+      queueState: queueState(['a', 'b'], 0),
+      status: 'idle',
+      position: 0,
+    });
+
+    await usePlayerStore.getState().trashTrack(1);
+
+    expect(syncedQueue()).toEqual({ ids: ['a'], index: 0 });
+    expect(mocks.syncQueue).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the next track playing when the current track is trashed', async () => {
     usePlayerStore.setState({
       queueState: queueState(['a', 'b', 'c'], 1),
@@ -130,12 +149,12 @@ describe('trashTrack playback continuity', () => {
     const pauses = mocks.pause.mock.calls.length;
     await usePlayerStore.getState().trashTrack(1);
 
-    // One load for the skip, then an in-place removal: no second setQueue,
-    // seek or pause that would restart the next track.
+    // One load for the skip, then a queue sync that keeps the active item in
+    // place: no second setQueue, seek or pause that would restart it.
     expect(mocks.setQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).toHaveBeenCalledWith(expect.any(Array), 2);
     expect(mocks.play).toHaveBeenCalledTimes(1);
-    expect(mocks.removeQueueItem).toHaveBeenCalledWith(1, 'b');
+    expect(syncedQueue()).toEqual({ ids: ['a', 'c'], index: 1 });
     expect(mocks.seek).not.toHaveBeenCalled();
     expect(mocks.pause).toHaveBeenCalledTimes(pauses);
 
@@ -144,7 +163,7 @@ describe('trashTrack playback continuity', () => {
     expect(queue.index).toBe(1);
   });
 
-  it('removes every native copy of a duplicated track, highest index first', async () => {
+  it('removes every native copy of a duplicated track', async () => {
     usePlayerStore.setState({
       queueState: queueState(['a', 'b', 'c', 'b'], 0),
       status: 'playing',
@@ -153,10 +172,8 @@ describe('trashTrack playback continuity', () => {
 
     await usePlayerStore.getState().trashTrack(1);
 
-    expect(mocks.removeQueueItem.mock.calls).toEqual([
-      [3, 'b'],
-      [1, 'b'],
-    ]);
+    expect(syncedQueue()).toEqual({ ids: ['a', 'c'], index: 0 });
+    expect(mocks.syncQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().queueState.queue.map((item) => item.id)).toEqual([
       'a',
@@ -164,18 +181,17 @@ describe('trashTrack playback continuity', () => {
     ]);
   });
 
-  it('reads removal positions after an Up next insertion', async () => {
+  it('reads the queue after an Up next insertion', async () => {
     const state = queueState(['a', 'b', 'a'], 0);
     state.upNext = [track('u')];
     usePlayerStore.setState({ queueState: state, status: 'playing', position: 8 });
 
     await usePlayerStore.getState().trashTrack(0);
 
-    // next() inserts u at index 1, so the duplicate copies are at 0 and 3.
-    expect(mocks.removeQueueItem.mock.calls).toEqual([
-      [3, 'a'],
-      [0, 'a'],
-    ]);
+    // next() inserts u at index 1, so the duplicate copies are gone from the
+    // synced queue that still starts with u.
+    expect(syncedQueue()).toEqual({ ids: ['u', 'b'], index: 0 });
+    expect(mocks.syncQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).toHaveBeenCalledWith(expect.any(Array), 1);
 
@@ -205,7 +221,7 @@ describe('trashLibraryTrack', () => {
     // The queue and the playing track are untouched, and nothing reloads.
     expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.setQueue).not.toHaveBeenCalled();
-    expect(mocks.removeQueueItem).not.toHaveBeenCalled();
+    expect(mocks.syncQueue).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().queueState.queue.map((item) => item.id)).toEqual([
       'a',
       'b',
@@ -234,6 +250,7 @@ describe('trashLibraryTrack', () => {
     expect(outcome.ok).toBe(true);
     expect(mocks.setQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).toHaveBeenCalledWith(expect.any(Array), 1);
+    expect(syncedQueue()).toEqual({ ids: ['b'], index: 0 });
     expect(usePlayerStore.getState().queueState.queue.map((item) => item.id)).toEqual(['b']);
   });
 
@@ -266,7 +283,8 @@ describe('trashAlbum', () => {
     expect(mocks.updatePlaylist).toHaveBeenCalledWith(server, 'trash', {
       songIdToAdd: ['b'],
     });
-    expect(mocks.removeQueueItem).toHaveBeenCalledWith(1, 'b');
+    expect(syncedQueue()).toEqual({ ids: ['a', 'c'], index: 0 });
+    expect(mocks.syncQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).not.toHaveBeenCalled();
     expect(mocks.pause).not.toHaveBeenCalled();
 
@@ -292,7 +310,7 @@ describe('trashAlbum', () => {
     expect(mocks.setQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).toHaveBeenCalledWith(expect.any(Array), 1);
     expect(mocks.play).toHaveBeenCalledTimes(1);
-    expect(mocks.removeQueueItem).not.toHaveBeenCalled();
+    expect(mocks.syncQueue).not.toHaveBeenCalled();
 
     const queue = usePlayerStore.getState().queueState;
     expect(queue.queue.map((item) => item.id)).toEqual(['a', 'd']);
@@ -314,6 +332,7 @@ describe('trashAlbum', () => {
     expect(mocks.setQueue).toHaveBeenCalledTimes(1);
     expect(mocks.setQueue).toHaveBeenCalledWith(expect.any(Array), 0);
     expect(mocks.play).toHaveBeenCalledTimes(1);
+    expect(mocks.syncQueue).not.toHaveBeenCalled();
     const queue = usePlayerStore.getState().queueState;
     expect(queue.queue.map((item) => item.id)).toEqual(['u', 'b']);
     expect(queue.queue[queue.index]?.id).toBe('u');

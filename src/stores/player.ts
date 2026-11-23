@@ -325,13 +325,17 @@ export const usePlayerStore = create<PlayerState>()(
 
       /**
        * Mirror the effective queue (queue with Up Next) onto the native
-       * player without reloading the active item. Skipped while casting and
-       * before the first load, when there is no native queue to align yet.
+       * player without reloading the active item. Skipped while casting.
        */
       const syncNativeQueue = () => {
-        if (get().castTarget || !audioEngine.syncQueue || get().status === 'idle') return;
+        if (get().castTarget || !audioEngine.syncQueue) return;
         const effective = effectiveQueue(get().queueState);
-        if (effective.tracks.length === 0 || effective.index < 0) return;
+        if (effective.tracks.length === 0 || effective.index < 0) {
+          void audioEngine.syncQueue([], -1).catch((error) => {
+            logger.warn('Could not clear the native queue', { error });
+          });
+          return;
+        }
         void audioEngine
           .syncQueue(
             effective.tracks.map((item) => sourceFor(item)),
@@ -516,32 +520,16 @@ export const usePlayerStore = create<PlayerState>()(
           }
         }
 
-        // The native queue is only an OS-facing mirror. Remove the trashed
-        // entries in place: reloading the whole queue here restarted the
-        // current track and paused the one `next()` had just started.
-        // Positions are read after the skip so an Up next insertion is
-        // already reflected; highest first keeps the other indexes valid.
-        const enginePositions = effectiveQueue(get().queueState).tracks.reduce<number[]>(
-          (positions, item, position) => {
-            if (item.id === track.id) positions.push(position);
-            return positions;
-          },
-          [],
+        // The native queue is only an OS-facing mirror. Align it through
+        // `syncQueue`, which leaves the active item untouched; reloading the
+        // whole queue here would restart playback.
+        const inQueue = effectiveQueue(get().queueState).tracks.some(
+          (item) => item.id === track.id,
         );
         set((current) => ({
           queueState: removeTrackEverywhere(current.queueState, track.id),
         }));
-        if (audioEngine.removeQueueItem) {
-          for (const position of enginePositions.reverse()) {
-            try {
-              await audioEngine.removeQueueItem(position, track.id);
-            } catch (error) {
-              logger.warn('Could not remove the trashed track from the native queue', {
-                error,
-              });
-            }
-          }
-        }
+        if (inQueue) syncNativeQueue();
         if (get().queueState.queue.length === 0) {
           set({ status: 'idle', position: 0, duration: 0, buffered: 0 });
         }
@@ -903,7 +891,6 @@ export const usePlayerStore = create<PlayerState>()(
         removeAt: (index) => {
           const beforeState = get().queueState;
           const removingCurrent = index === beforeState.index;
-          const removedTrack = beforeState.queue[index];
           const nextState = queueReducer(beforeState, { type: 'remove', index });
           const after = selectCurrentTrack(nextState);
           set({ queueState: nextState });
@@ -922,12 +909,6 @@ export const usePlayerStore = create<PlayerState>()(
             void loadCurrent();
           } else if (audioEngine.syncQueue) {
             syncNativeQueue();
-          } else if (
-            audioEngine.removeQueueItem &&
-            removedTrack &&
-            beforeState.upNext.length === 0
-          ) {
-            void audioEngine.removeQueueItem(index, removedTrack.id);
           }
         },
 
@@ -1001,12 +982,9 @@ export const usePlayerStore = create<PlayerState>()(
             playlistId,
             addedTrackIds,
           );
-          const removals: { position: number; id: string }[] = [];
-          // Positions are native-queue positions: Up Next is spliced after the
-          // current track, matching what `loadCurrent`/`syncQueue` wrote.
-          effectiveQueue(baseState).tracks.forEach((item, position) => {
-            if (trackIdSet.has(item.id)) removals.push({ position, id: item.id });
-          });
+          const inQueue = effectiveQueue(baseState).tracks.some((item) =>
+            trackIdSet.has(item.id),
+          );
           const nextState = removeTracksEverywhere(baseState, trackIds);
           const after = selectCurrentTrack(nextState);
           set({ queueState: nextState });
@@ -1024,18 +1002,10 @@ export const usePlayerStore = create<PlayerState>()(
             // The playing track was part of the album: load the next survivor
             // once instead of walking next() through the trashed tracks.
             await loadCurrent();
-          } else if (audioEngine.removeQueueItem) {
-            // Current playback is untouched; drop the album entries from the
-            // native queue in place, highest position first.
-            for (const item of removals.sort((a, b) => b.position - a.position)) {
-              try {
-                await audioEngine.removeQueueItem(item.position, item.id);
-              } catch (error) {
-                logger.warn('Could not remove an album track from the native queue', {
-                  error,
-                });
-              }
-            }
+          } else if (inQueue) {
+            // Current playback is untouched; mirror the removals in the native
+            // queue without reloading the active item.
+            syncNativeQueue();
           }
           if (nextState.queue.length === 0) {
             set({ status: 'idle', position: 0, duration: 0, buffered: 0 });
