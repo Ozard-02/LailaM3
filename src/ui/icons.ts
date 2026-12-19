@@ -29,6 +29,8 @@ export { default as Library } from 'lucide-react-native/icons/library';
 export { default as ListMusic } from 'lucide-react-native/icons/list-music';
 export { default as ListPlus } from 'lucide-react-native/icons/list-plus';
 export { default as Palette } from 'lucide-react-native/icons/palette';
+export { default as Pencil } from 'lucide-react-native/icons/pencil';
+export { default as Globe } from 'lucide-react-native/icons/globe';
 export { default as ListStart } from 'lucide-react-native/icons/list-start';
 export { default as ListX } from 'lucide-react-native/icons/list-x';
 export { default as Lock } from 'lucide-react-native/icons/lock';

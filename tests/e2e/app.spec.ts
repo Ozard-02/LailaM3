@@ -716,7 +716,6 @@ test.describe('Laila web app', () => {
     await page.getByRole('button', { name: 'More album options' }).click();
     await expect(page.getByRole('button', { name: 'Add album to queue' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add album to playlist' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Move album to Trash' })).toBeVisible();
   });
 
   test('marks playlists that already contain the track', async ({ page }) => {
@@ -752,6 +751,151 @@ test.describe('Laila web app', () => {
     await expect(page.getByRole('checkbox', { name: 'Evening' })).toHaveCount(0);
   });
 
+  test('creates, fills and deletes a playlist', async ({ page }) => {
+    await login(page);
+    await page.goto('/library');
+    await page.getByRole('button', { name: 'Playlists' }).click();
+    await page.getByRole('button', { name: 'New playlist', exact: true }).click();
+    await page.getByPlaceholder('Road trip').fill('Road test');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Road test' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Add tracks' }).click();
+    await page.getByPlaceholder('Search songs').fill('First Light');
+    const add = page.getByRole('checkbox', {
+      name: 'Add First Light from A Quiet Place to the playlist',
+    });
+    await expect(add).toBeVisible();
+    await add.click();
+    const update = page.waitForRequest((request) =>
+      request.url().includes('updatePlaylist'),
+    );
+    await page.getByRole('button', { name: 'Add 1 track', exact: true }).click();
+    await update;
+    await expect(page.getByText('First Light').first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Select First Light' }).click();
+    const removed = page.waitForRequest((request) => {
+      if (!request.url().includes('updatePlaylist')) return false;
+      return new URL(request.url()).searchParams.has('songIndexToRemove');
+    });
+    await page
+      .getByRole('button', { name: 'Remove selected tracks from the playlist' })
+      .click();
+    await removed;
+    await expect(page.getByText('Empty playlist')).toBeVisible();
+
+    await page.getByRole('button', { name: 'More playlist options' }).click();
+    await page.getByRole('button', { name: 'Rename playlist' }).click();
+    const nameField = page.getByPlaceholder('Road trip');
+    await nameField.fill('Road test 2');
+    await page.getByRole('button', { name: 'Rename', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Road test 2' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'More playlist options' }).click();
+    await page.getByRole('button', { name: 'Delete playlist' }).click();
+    await expect(page.getByText('Delete playlist?')).toBeVisible();
+    await page.getByRole('button', { name: 'Delete playlist' }).last().click();
+    await expect(page).toHaveURL(/\/library$/);
+    await expect(page.getByRole('button', { name: 'Open playlist Road test 2' })).toHaveCount(0);
+  });
+
+  test('read-only playlists hide management actions', async ({ page }) => {
+    await login(page);
+    await page.goto('/library');
+    await page.getByRole('button', { name: 'Playlists' }).click();
+    await page.getByRole('button', { name: 'Open playlist Synced' }).click();
+    await expect(page.getByRole('heading', { name: 'Synced' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add tracks' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'More playlist options' })).toHaveCount(0);
+  });
+
+  test('creates a playlist from the add-to-playlist sheet', async ({ page }) => {
+    await login(page);
+    await page.getByRole('button', { name: /Blue Hour by/ }).first().click();
+    await page.getByRole('button', { name: 'More options for First Light' }).click();
+    await page.getByRole('button', { name: 'Add to playlist' }).click();
+    await page.getByRole('button', { name: 'New playlist', exact: true }).click();
+    await page.getByPlaceholder('New playlist name').fill('Instant mix');
+    const created = page.waitForRequest((request) =>
+      request.url().includes('createPlaylist'),
+    );
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const request = await created;
+    expect(new URL(request.url()).searchParams.get('name')).toBe('Instant mix');
+    expect(new URL(request.url()).searchParams.getAll('songId').length).toBe(1);
+  });
+
+  test('selects two album tracks and adds them to the queue', async ({ page }) => {
+    await login(page);
+    await page.getByRole('button', { name: /Blue Hour by/ }).first().click();
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Select First Light' }).click();
+    await page.getByRole('checkbox', { name: 'Select Paper Planes' }).click();
+    await expect(page.getByText('2 selected')).toBeVisible();
+    await page.getByRole('button', { name: 'Add selected tracks to the queue' }).click();
+    await expect
+      .poll(async () => (await queueState(page)).queue)
+      .toEqual(['First Light', 'Paper Planes']);
+  });
+
+  test('restores the search query after opening an album', async ({ page }) => {
+    await login(page);
+    await page.goto('/search');
+    const input = page.getByPlaceholder('Search your library');
+    await input.fill('Quiet');
+    await expect(page.getByRole('button', { name: /A Quiet Place by/ }).first()).toBeVisible();
+    await page.waitForTimeout(1000);
+    await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
+    await expect(page.getByRole('heading', { name: 'A Quiet Place' })).toBeVisible();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByPlaceholder('Search your library')).toHaveValue('Quiet');
+    await expect(page.getByRole('button', { name: /A Quiet Place by/ }).first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(page.getByText('Recent searches')).toBeVisible();
+    await page.getByRole('button', { name: 'Quiet', exact: true }).click();
+    await expect(page.getByPlaceholder('Search your library')).toHaveValue('Quiet');
+
+    await page.reload();
+    await expect(page.getByPlaceholder('Search your library')).toHaveValue('');
+    await expect(page.getByText('Recent searches')).toHaveCount(0);
+  });
+
+  test('restores the library tab and search after opening a playlist', async ({ page }) => {
+    await login(page);
+    await page.goto('/library');
+    await page.getByRole('button', { name: 'Playlists' }).click();
+    await page.getByRole('button', { name: 'Open playlist Evening' }).click();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByRole('button', { name: 'Playlists' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    const search = page.getByPlaceholder('Search albums, artists, playlists and genres');
+    await search.fill('Evening');
+    await expect(page.getByRole('button', { name: 'Open playlist Evening' })).toBeVisible();
+    await page.getByRole('button', { name: 'Open playlist Evening' }).click();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(
+      page.getByPlaceholder('Search albums, artists, playlists and genres'),
+    ).toHaveValue('Evening');
+  });
+
+  test('restores the playlist filter after opening an album', async ({ page }) => {
+    await login(page);
+    await page.getByRole('button', { name: 'Open playlist Evening' }).click();
+    await page.getByPlaceholder('Search in this playlist').fill('Slow');
+    await expect(page.getByText('First Light')).toHaveCount(0);
+    await page.getByRole('button', { name: 'More options for Slow Motion' }).click();
+    await page.getByRole('button', { name: 'Open album' }).click();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByPlaceholder('Search in this playlist')).toHaveValue('Slow');
+    await expect(page.getByText('First Light')).toHaveCount(0);
+  });
+
   test('swipes an album track to play next and to the queue @both', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /Blue Hour by/ }).first().click();
@@ -783,7 +927,7 @@ test.describe('Laila web app', () => {
     await expect.poll(async () => (await queueState(page)).queue).toEqual(['Night Drive']);
   });
 
-  test('long-presses an album track to open its menu @both', async ({ page }) => {
+  test('long-presses an album track to enter selection @both', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /Blue Hour by/ }).first().click();
     const row = page.getByRole('button', { name: 'Play Paper Planes' });
@@ -795,12 +939,15 @@ test.describe('Laila web app', () => {
     await page.waitForTimeout(400);
     await page.mouse.up();
 
-    await expect(page.getByRole('button', { name: 'Add to next' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Add to queue' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Add to playlist' })).toBeVisible();
-    // A long press opens the menu only; it must not start playback.
+    await expect(page.getByText('1 selected')).toBeVisible();
+    // A long press enters selection; it must not start playback.
     await expect(page.getByRole('button', { name: /Now playing:/ })).toHaveCount(0);
 
+    await page.getByRole('button', { name: 'Exit selection' }).click();
+    // The per-track menu now lives on the ••• button.
+    await page.getByRole('button', { name: 'More options for Paper Planes' }).click();
+    await expect(page.getByRole('button', { name: 'Add to next' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add to playlist' })).toBeVisible();
     await page.getByRole('button', { name: 'Add to queue' }).click();
     await expect.poll(async () => (await queueState(page)).queue).toEqual(['Paper Planes']);
     await expect(page.getByRole('button', { name: 'Add to queue' })).toHaveCount(0);

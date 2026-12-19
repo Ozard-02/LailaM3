@@ -69,6 +69,13 @@ function num(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+function bool(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return undefined;
+}
+
 export function mapTrack(raw: Json): Track {
   validate(TrackSchema, raw, 'track');
   return {
@@ -133,6 +140,8 @@ export function mapPlaylist(raw: Json): Playlist {
     songCount: num(raw.songCount) ?? songs.length,
     duration: num(raw.duration),
     coverArt: str(raw.coverArt),
+    readonly: bool(raw.readonly),
+    public: bool(raw.public),
     songs: songs.length > 0 ? songs : undefined,
   };
 }
@@ -201,7 +210,9 @@ async function request(
     'scrobble',
     'star',
     'unstar',
+    'createPlaylist',
     'updatePlaylist',
+    'deletePlaylist',
     'savePlayQueue',
   ]);
   const maxAttempts = nonIdempotent.has(endpoint) ? 1 : 3;
@@ -354,13 +365,42 @@ export async function getPlaylist(
   return mapPlaylist(asRecord(envelope.playlist));
 }
 
+export async function createPlaylist(
+  config: ServerConfig,
+  options: { name?: string; playlistId?: string; songIds?: string[] },
+  signal?: AbortSignal,
+): Promise<Playlist | undefined> {
+  const envelope = await request(
+    config,
+    'createPlaylist',
+    {
+      name: options.name,
+      playlistId: options.playlistId,
+      songId: options.songIds,
+    },
+    signal,
+  );
+  const raw = asRecord(envelope.playlist);
+  return raw.id ? mapPlaylist(raw) : undefined;
+}
+
+export async function deletePlaylist(
+  config: ServerConfig,
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await request(config, 'deletePlaylist', { id }, signal);
+}
+
 export async function updatePlaylist(
   config: ServerConfig,
   id: string,
   options: {
+    name?: string;
     songIdToAdd?: string | string[];
     songIndexToRemove?: number | number[];
     comment?: string;
+    public?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<void> {
@@ -369,9 +409,11 @@ export async function updatePlaylist(
     'updatePlaylist',
     {
       playlistId: id,
+      name: options.name,
       songIdToAdd: options.songIdToAdd,
       songIndexToRemove: options.songIndexToRemove,
       comment: options.comment,
+      public: options.public,
     },
     signal,
   );

@@ -4,6 +4,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Playlist } from '@/core/models';
 import { withExclusiveComment } from '@/core/exclusions';
+import { canEditPlaylist } from '@/core/playlist/access';
 import { serverKey } from '@/core/queryKeys';
 import { updatePlaylist } from '@/core/subsonic/client';
 import { usePlaylists } from '@/hooks/useLibrary';
@@ -49,9 +50,7 @@ export function TrashPlaylistSheet({
         onClose();
         return;
       }
-      const readOnly = Boolean(
-        playlist.owner && server.username && playlist.owner !== server.username,
-      );
+      const readOnly = !canEditPlaylist(playlist, server.username);
       if (readOnly) return;
       const comment = withExclusiveComment(playlist.comment, server.username, true);
       if (comment !== (playlist.comment ?? '')) {
@@ -110,9 +109,7 @@ export function TrashPlaylistSheet({
           </View>
         ) : null}
         {visiblePlaylists.map((playlist) => {
-          const readOnly = Boolean(
-            playlist.owner && server?.username && playlist.owner !== server.username,
-          );
+          const readOnly = !canEditPlaylist(playlist, server?.username);
           const excluded = Boolean(
             playlist.comment?.includes(`#${server?.username ?? ''}-exclusive`),
           );

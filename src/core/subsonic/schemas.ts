@@ -2,6 +2,9 @@ import * as v from 'valibot';
 
 const optionalString = v.optional(v.string());
 const optionalNumber = v.optional(v.number());
+const optionalBoolean = v.optional(
+  v.union([v.boolean(), v.picklist(['true', 'false'])]),
+);
 
 export const SubsonicErrorSchema = v.object({
   code: v.optional(v.union([v.number(), v.string()])),
@@ -72,6 +75,8 @@ export const PlaylistSchema = v.object({
   songCount: optionalNumber,
   duration: optionalNumber,
   coverArt: optionalString,
+  readonly: optionalBoolean,
+  public: optionalBoolean,
   entry: v.optional(v.array(v.unknown())),
 });
 

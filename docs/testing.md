@@ -17,10 +17,10 @@ npm run build:web     # production web export
 npm run profile:core  # large-input core benchmark (not part of `npm test`)
 ```
 
-## Current baseline — 2026-11-22
+## Current baseline — 2026-11-23
 
-- **235 unit tests** in 33 files.
-- **94 default E2E checks**: 81 Chromium desktop, 12 mobile checks and one
+- **251 unit tests** in 36 files.
+- **101 default E2E checks**: 88 Chromium desktop, 12 mobile checks and one
   Firefox seek check.
 - **11 desktop `@smoke` checks** via `npm run test:e2e:smoke`.
 - `FULL_E2E=1` was not re-measured after the latest queue/player pass.

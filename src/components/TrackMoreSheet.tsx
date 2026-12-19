@@ -1,4 +1,4 @@
-import { Disc3, Download, ListMusic, ListPlus, ListStart, Trash2, User } from '@/ui/icons';
+import { Disc3, Download, ListMusic, ListPlus, ListStart, ListX, Trash2, User } from '@/ui/icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import type { Track } from '@/core/models';
@@ -17,11 +17,14 @@ import { AddToPlaylistSheet } from './AddToPlaylistSheet';
 export function TrackMoreSheet({
   track,
   parentAlbumId,
+  onRemoveFromPlaylist,
   onClose,
 }: {
   track: Track;
   /** Hides "Open album" when the list already is that album. */
   parentAlbumId?: string;
+  /** Present only inside an editable playlist. */
+  onRemoveFromPlaylist?: () => void | Promise<void>;
   onClose: () => void;
 }) {
   const theme = useTheme();
@@ -60,6 +63,18 @@ export function TrackMoreSheet({
             onPress: () => setPlaylistOpen(true),
           },
         ]),
+    ...(onRemoveFromPlaylist
+      ? [
+          {
+            label: 'Remove from playlist',
+            icon: <ListX size={18} color={theme.colors.danger} />,
+            onPress: () => {
+              onClose();
+              void onRemoveFromPlaylist();
+            },
+          },
+        ]
+      : []),
     ...(offline
       ? []
       : [

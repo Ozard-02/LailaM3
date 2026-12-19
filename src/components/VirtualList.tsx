@@ -1,5 +1,5 @@
 import { FlashList } from '@shopify/flash-list';
-import type { ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 
 export interface VirtualListProps<T> {
@@ -18,6 +18,10 @@ export interface VirtualListProps<T> {
   getItemType?: (item: T, index: number) => string | number | undefined;
   showsVerticalScrollIndicator?: boolean;
   testID?: string;
+  /** Restore the scroll position after remounting a tab. */
+  initialScrollOffset?: number;
+  /** Report the scroll offset for the browse session store. */
+  onScrollOffset?: (offset: number) => void;
 }
 
 /** Native list: FlashList recycles rows. Web uses the windowed FlatList variant. */
@@ -36,9 +40,28 @@ export function VirtualList<T>({
   getItemType,
   showsVerticalScrollIndicator = false,
   testID,
+  initialScrollOffset,
+  onScrollOffset,
 }: VirtualListProps<T>) {
+  const listRef = useRef<{ scrollToOffset: (params: { offset: number; animated?: boolean }) => void } | null>(
+    null,
+  );
+  const restored = useRef(false);
+
+  useEffect(() => {
+    if (restored.current || !initialScrollOffset || initialScrollOffset <= 0 || data.length === 0) {
+      return;
+    }
+    restored.current = true;
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data.length, initialScrollOffset]);
+
   return (
     <FlashList
+      ref={listRef as never}
       data={data}
       renderItem={renderItem}
       keyExtractor={keyExtractor}
@@ -53,6 +76,12 @@ export function VirtualList<T>({
       getItemType={getItemType}
       showsVerticalScrollIndicator={showsVerticalScrollIndicator}
       testID={testID}
+      onScroll={
+        onScrollOffset
+          ? (event) => onScrollOffset(event.nativeEvent.contentOffset.y)
+          : undefined
+      }
+      scrollEventThrottle={200}
     />
   );
 }

@@ -11,12 +11,14 @@ import { useAlbumPages, useArtists, useSearch } from '@/hooks/useLibrary';
 import type { Album, Artist, Track } from '@/core/models';
 import { filterSearch } from '@/core/search/text';
 import { useSearchIndex } from '@/hooks/useSearchIndex';
+import { useBrowseStore } from '@/stores/browse';
 import { usePlayerStore } from '@/stores/player';
 import { useTheme } from '@/theme/ThemeProvider';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorState } from '@/ui/ErrorState';
 import { IconButton } from '@/ui/IconButton';
 import { Input } from '@/ui/Input';
+import { Pill } from '@/ui/Pill';
 import { Skeleton } from '@/ui/Skeleton';
 import { Button } from '@/ui/Button';
 import { Text } from '@/ui/Text';
@@ -26,9 +28,14 @@ const artistValues = (artist: Artist) => [artist.name];
 
 export default function SearchScreen() {
   const theme = useTheme();
-  const [input, setInput] = useState('');
-  const [query, setQuery] = useState('');
-  const [deep, setDeep] = useState(false);
+  const input = useBrowseStore((state) => state.searchInput);
+  const query = useBrowseStore((state) => state.searchQuery);
+  const deep = useBrowseStore((state) => state.searchDeep);
+  const setInput = useBrowseStore((state) => state.setSearchInput);
+  const setQuery = useBrowseStore((state) => state.setSearchQuery);
+  const setDeep = useBrowseStore((state) => state.setSearchDeep);
+  const recentSearches = useBrowseStore((state) => state.recentSearches);
+  const addRecentSearch = useBrowseStore((state) => state.addRecentSearch);
   const [moreTrack, setMoreTrack] = useState<Track | null>(null);
   const search = useSearch(query);
   const playTracks = usePlayerStore((state) => state.playTracks);
@@ -38,7 +45,13 @@ export default function SearchScreen() {
   useEffect(() => {
     const timer = setTimeout(() => setQuery(input), 320);
     return () => clearTimeout(timer);
-  }, [input]);
+  }, [input, setQuery]);
+
+  useEffect(() => {
+    if (query.trim().length < 2 || search.isLoading) return;
+    const timer = setTimeout(() => addRecentSearch(query), 900);
+    return () => clearTimeout(timer);
+  }, [addRecentSearch, query, search.isLoading]);
 
   // Pinyin cannot be answered by search3; when the user asks for a deep scan,
   // walk the album pages once, then let React Query cache the result.
@@ -81,6 +94,11 @@ export default function SearchScreen() {
     deepArtistMatches.length;
 
   const resetDeep = () => setDeep(false);
+  const clearSearch = () => {
+    setInput('');
+    setQuery('');
+    setDeep(false);
+  };
 
   return (
     <Screen title="Search" subtitle="Find a record, a song, a name.">
@@ -94,7 +112,7 @@ export default function SearchScreen() {
         autoFocus={false}
         trailing={
           input ? (
-            <IconButton label="Clear search" size={28} onPress={() => setInput('')}>
+            <IconButton label="Clear search" size={28} onPress={clearSearch}>
               <X size={16} color={theme.colors.textTertiary} />
             </IconButton>
           ) : (
@@ -103,7 +121,32 @@ export default function SearchScreen() {
         }
       />
 
-      {!query ? (
+      {!query && recentSearches.length ? (
+        <View style={styles.recent}>
+          <SectionHeader title="Recent searches" />
+          <View style={styles.recentRow}>
+            {recentSearches.map((item) => (
+              <Pill
+                key={item}
+                label={item}
+                onPress={() => {
+                  setInput(item);
+                  setQuery(item);
+                  setDeep(false);
+                }}
+              />
+            ))}
+            <Button
+              label="Clear"
+              size="sm"
+              variant="ghost"
+              onPress={() => useBrowseStore.getState().clearRecentSearches()}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {!query && !recentSearches.length ? (
         <EmptyState
           title="Search your library"
           message="Albums, artists and songs. Results update as you type."
@@ -285,5 +328,14 @@ const styles = StyleSheet.create({
   scanHint: {
     flex: 1,
     minWidth: 220,
+  },
+  recent: {
+    gap: 10,
+  },
+  recentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
   },
 });

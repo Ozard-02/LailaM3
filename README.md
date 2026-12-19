@@ -81,6 +81,10 @@ tablet or a desktop browser.
 - Pinned albums, playlists and favourites on Home.
 - Recently played, recently added and downloaded-only views.
 - Album/playlist actions: play next, add to queue, add to playlist, pin.
+- Playlist management in-app: create (empty or from selected tracks), rename,
+  delete, public/private, add tracks with a picker, remove one or many tracks.
+- Search, Library tab, playlist filter and scroll positions restore on Back;
+  recent searches are session-only.
 
 ### Downloads
 

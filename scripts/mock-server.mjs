@@ -86,7 +86,107 @@ function albumWithSongs(id) {
   };
 }
 
-const playlistComments = new Map();
+const SONG_CATALOG = new Map();
+for (let a = 0; a < 6; a += 1) {
+  for (let n = 0; n < 4; n += 1) {
+    const track = song(`al-${a}`, n);
+    SONG_CATALOG.set(track.id, track);
+  }
+}
+
+/**
+ * Mutable playlist state so E2E can exercise create/rename/delete and track
+ * membership. `songIds` references the generated song catalog above.
+ */
+const playlists = new Map(
+  [
+    {
+      id: 'pl-1',
+      name: 'Evening',
+      owner: 'laila',
+      coverArt: 'cover-0',
+      comment: undefined,
+      readonly: false,
+      public: false,
+      songIds: [0, 1, 2, 3].map((n) => `song-al-0-${n}`),
+    },
+    {
+      id: 'pl-2',
+      name: 'Focus',
+      owner: 'laila',
+      coverArt: 'cover-1',
+      comment: undefined,
+      readonly: false,
+      public: false,
+      songIds: [0, 1, 2, 3].map((n) => `song-al-0-${n}`),
+    },
+    {
+      id: 'pl-3',
+      name: 'Sunday',
+      owner: 'laila',
+      coverArt: 'cover-2',
+      comment: undefined,
+      readonly: false,
+      public: false,
+      songIds: [0, 1, 2, 3].map((n) => `song-al-0-${n}`),
+    },
+    {
+      id: 'pl-exclusive',
+      name: 'Exclusive',
+      owner: 'laila',
+      coverArt: 'cover-3',
+      comment: '#laila-exclusive',
+      readonly: false,
+      public: false,
+      songIds: ['song-al-3-0'],
+    },
+    {
+      id: 'pl-readonly',
+      name: 'Synced',
+      owner: 'laila',
+      coverArt: 'cover-4',
+      comment: undefined,
+      readonly: true,
+      public: false,
+      songIds: ['song-al-4-0'],
+    },
+  ].map((playlist) => [playlist.id, playlist]),
+);
+let nextPlaylistId = 1;
+
+function playlistSummary(playlist) {
+  return {
+    id: playlist.id,
+    name: playlist.name,
+    songCount: playlist.songIds.length,
+    duration: playlist.songIds.length * 63,
+    coverArt:
+      playlist.coverArt ?? SONG_CATALOG.get(playlist.songIds[0])?.coverArt ?? 'cover-0',
+    owner: playlist.owner,
+    comment: playlist.comment,
+    readonly: playlist.readonly,
+    public: playlist.public,
+  };
+}
+
+function playlistDetail(playlist) {
+  return {
+    ...playlistSummary(playlist),
+    entry: playlist.songIds
+      .map((id) => SONG_CATALOG.get(id))
+      .filter((track) => Boolean(track)),
+  };
+}
+
+function findPlaylist(id) {
+  return id ? playlists.get(id) : undefined;
+}
+
+function requestedSongIds(url) {
+  return url.searchParams
+    .getAll('songId')
+    .filter((id) => SONG_CATALOG.has(id));
+}
 
 function wavBuffer(seconds = 8, frequency = 220) {
   const sampleRate = 8000;
@@ -277,50 +377,92 @@ const server = http.createServer((request, response) => {
       case 'getPlaylists':
         json(response, {
           playlists: {
-            playlist: [
-              { id: 'pl-1', name: 'Evening', songCount: 4, duration: 252, coverArt: 'cover-0', owner: 'laila', comment: playlistComments.get('pl-1') },
-              { id: 'pl-2', name: 'Focus', songCount: 4, duration: 252, coverArt: 'cover-1', owner: 'laila', comment: playlistComments.get('pl-2') },
-              { id: 'pl-3', name: 'Sunday', songCount: 4, duration: 252, coverArt: 'cover-2', owner: 'laila', comment: playlistComments.get('pl-3') },
-              { id: 'pl-exclusive', name: 'Exclusive', songCount: 1, duration: 63, coverArt: 'cover-3', owner: 'laila', comment: playlistComments.get('pl-exclusive') ?? '#laila-exclusive' },
-            ],
+            playlist: [...playlists.values()].map(playlistSummary),
           },
         });
         return;
       case 'getPlaylist': {
         const id = url.searchParams.get('id') ?? 'pl-1';
-        if (id === 'pl-exclusive') {
-          json(response, {
-            playlist: {
-              id,
-              name: 'Exclusive',
-              songCount: 1,
-              duration: 63,
-              coverArt: 'cover-3',
-              owner: 'laila',
-              comment: playlistComments.get(id) ?? '#laila-exclusive',
-              entry: [song('al-3', 0)],
-            },
-          });
+        const playlist = findPlaylist(id);
+        if (!playlist) {
+          fail(response, 70, 'Playlist not found');
           return;
         }
-        json(response, {
-          playlist: {
-            id,
-            name: id === 'pl-2' ? 'Focus' : id === 'pl-3' ? 'Sunday' : 'Evening',
-            songCount: 4,
-            duration: 252,
-            coverArt: 'cover-0',
-            owner: 'laila',
-            comment: playlistComments.get(id),
-            entry: [0, 1, 2, 3].map((n) => song('al-0', n)),
-          },
-        });
+        json(response, { playlist: playlistDetail(playlist) });
+        return;
+      }
+      case 'createPlaylist': {
+        const playlistId = url.searchParams.get('playlistId');
+        const name = url.searchParams.get('name');
+        const songIds = requestedSongIds(url);
+        const existing = findPlaylist(playlistId);
+        if (existing) {
+          if (songIds.length > 0) existing.songIds = songIds;
+          if (name) existing.name = name;
+          json(response, { playlist: playlistSummary(existing) });
+          return;
+        }
+        if (!name) {
+          fail(response, 10, 'Missing playlist name');
+          return;
+        }
+        const id = `pl-new-${nextPlaylistId}`;
+        nextPlaylistId += 1;
+        const playlist = {
+          id,
+          name,
+          owner: 'laila',
+          coverArt: SONG_CATALOG.get(songIds[0])?.coverArt ?? 'cover-0',
+          comment: undefined,
+          readonly: false,
+          public: false,
+          songIds,
+        };
+        playlists.set(id, playlist);
+        json(response, { playlist: playlistSummary(playlist) });
         return;
       }
       case 'updatePlaylist': {
         const playlistId = url.searchParams.get('playlistId');
+        const playlist = findPlaylist(playlistId);
+        if (!playlist) {
+          fail(response, 70, 'Playlist not found');
+          return;
+        }
+        if (playlist.readonly) {
+          fail(response, 50, 'Playlist is read-only');
+          return;
+        }
+        const name = url.searchParams.get('name');
+        if (name) playlist.name = name;
         const comment = url.searchParams.get('comment');
-        if (playlistId && comment !== null) playlistComments.set(playlistId, comment);
+        if (comment !== null) playlist.comment = comment;
+        const visible = url.searchParams.get('public');
+        if (visible === 'true') playlist.public = true;
+        if (visible === 'false') playlist.public = false;
+        const added = url.searchParams
+          .getAll('songIdToAdd')
+          .filter((id) => SONG_CATALOG.has(id));
+        if (added.length > 0) playlist.songIds.push(...added);
+        const removed = url.searchParams
+          .getAll('songIndexToRemove')
+          .map((value) => Number.parseInt(value, 10))
+          .filter((index) => Number.isInteger(index) && index >= 0)
+          .sort((a, b) => b - a);
+        for (const index of removed) {
+          if (index < playlist.songIds.length) playlist.songIds.splice(index, 1);
+        }
+        json(response, {});
+        return;
+      }
+      case 'deletePlaylist': {
+        const id = url.searchParams.get('id') ?? url.searchParams.get('playlistId');
+        const playlist = findPlaylist(id);
+        if (!playlist) {
+          fail(response, 70, 'Playlist not found');
+          return;
+        }
+        playlists.delete(playlist.id);
         json(response, {});
         return;
       }
@@ -342,10 +484,20 @@ const server = http.createServer((request, response) => {
       }
       case 'search3': {
         const query = (url.searchParams.get('query') ?? '').toLowerCase();
-        const albums = [0, 1, 2, 3, 4, 5]
-          .map((i) => album(String(i)))
-          .filter((item) => item.name.toLowerCase().includes(query) || item.artist.toLowerCase().includes(query));
-        const songs = albums.flatMap((item) => [0, 1].map((n) => song(item.id, n)));
+        const allAlbums = [0, 1, 2, 3, 4, 5].map((i) => album(String(i)));
+        const albums = allAlbums.filter(
+          (item) =>
+            item.name.toLowerCase().includes(query) ||
+            item.artist.toLowerCase().includes(query),
+        );
+        const songs = allAlbums
+          .flatMap((item) => [0, 1, 2, 3].map((n) => song(item.id, n)))
+          .filter(
+            (item) =>
+              item.title.toLowerCase().includes(query) ||
+              (item.artist ?? '').toLowerCase().includes(query) ||
+              (item.album ?? '').toLowerCase().includes(query),
+          );
         const artists = ARTIST_NAMES.map((name, index) => ({ id: `ar-${index}`, name, coverArt: `cover-${index}` })).filter(
           (artist) => artist.name.toLowerCase().includes(query),
         );

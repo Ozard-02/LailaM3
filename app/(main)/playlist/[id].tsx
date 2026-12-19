@@ -1,27 +1,48 @@
-import { useLocalSearchParams } from 'expo-router';
-import { ListPlus, Pin, Play, Search as SearchIcon, Shuffle, X } from '@/ui/icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  Globe,
+  ListPlus,
+  Lock,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  Search as SearchIcon,
+  Shuffle,
+  Trash2,
+  X,
+} from '@/ui/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { isPlaylistExclusive, withExclusiveComment } from '@/core/exclusions';
+import { canEditPlaylist } from '@/core/playlist/access';
 import { filterSearch } from '@/core/search/text';
 import { useSearchIndex } from '@/hooks/useSearchIndex';
-import { updatePlaylist } from '@/core/subsonic/client';
+import { deletePlaylist, updatePlaylist } from '@/core/subsonic/client';
 import { invalidateExclusions } from '@/services/exclusions';
 import { invalidatePlaylistQueries } from '@/services/query';
 import { BackButton } from '@/components/BackButton';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { DownloadButton } from '@/components/DownloadButton';
+import { PlaylistNameSheet } from '@/components/PlaylistNameSheet';
 import { Screen } from '@/components/Screen';
+import { TrackPickerSheet } from '@/components/TrackPickerSheet';
 import { VirtualTrackList } from '@/components/VirtualTrackList';
 import { usePlaylist } from '@/hooks/useLibrary';
 import type { Track } from '@/core/models';
 import { estimateDownloadBytes, offlinePlaylists } from '@/core/offline';
+import { serverKey } from '@/core/queryKeys';
 import { paletteCoverUrl } from '@/theme/palette';
 import { useAuthStore } from '@/stores/auth';
 import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
 import { usePinsStore } from '@/stores/pins';
 import { usePlayerStore } from '@/stores/player';
+import { useBrowseStore } from '@/stores/browse';
 import { useSettingsStore } from '@/stores/settings';
+import { useUIStore } from '@/stores/ui';
 import { useTheme } from '@/theme/ThemeProvider';
+import { ActionSheet } from '@/ui/ActionSheet';
 import { Artwork } from '@/ui/Artwork';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
@@ -39,6 +60,7 @@ const trackValues = (track: Track) => [track.title, track.artist, track.album];
 
 export default function PlaylistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const theme = useTheme();
   const setArtworkFromUrl = theme.setArtworkFromUrl;
   const resetArtwork = theme.resetArtwork;
@@ -51,11 +73,15 @@ export default function PlaylistScreen() {
   const playShuffled = usePlayerStore((state) => state.playShuffled);
   const addToQueue = usePlayerStore((state) => state.addToQueue);
   const downloadPlaylist = useOfflineStore((state) => state.downloadPlaylist);
+  const removeCollection = useOfflineStore((state) => state.removeCollection);
   const reconcilePlaylist = useOfflineStore((state) => state.reconcilePlaylist);
   const downloadedCollection = useOfflineStore((state) =>
     Boolean(id && state.index.collections[id]),
   );
   const downloadQuality = useSettingsStore((state) => state.downloadQuality);
+  const trashPlaylistIds = useSettingsStore((state) => state.trashPlaylistIds);
+  const setTrashPlaylist = useSettingsStore((state) => state.setTrashPlaylist);
+  const showToast = useUIStore((state) => state.showToast);
   const offline = useEffectiveOffline();
   const offlineIndex = useOfflineStore((state) => state.index);
   const pinned = usePinsStore((state) => state.playlists.some((item) => item.id === id));
@@ -64,10 +90,22 @@ export default function PlaylistScreen() {
     () => (offline ? offlinePlaylists(offlineIndex).find((item) => item.id === id) : undefined),
     [offline, offlineIndex, id],
   );
-  const [filter, setFilter] = useState('');
   const [exclusiveBusy, setExclusiveBusy] = useState(false);
   const [exclusiveError, setExclusiveError] = useState<string | null>(null);
   const [shuffleError, setShuffleError] = useState<string | null>(null);
+  const filter = useBrowseStore((state) =>
+    id ? (state.playlistFilters[id] ?? '') : '',
+  );
+  const setPlaylistFilter = useBrowseStore((state) => state.setPlaylistFilter);
+  const setFilter = (value: string) => {
+    if (id) setPlaylistFilter(id, value);
+  };
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [manageBusy, setManageBusy] = useState(false);
+  const [manageError, setManageError] = useState<string | null>(null);
 
   // Opening a downloaded playlist reconciles it with the server: new tracks
   // are queued and tracks removed upstream disappear, deleting the file only
@@ -139,9 +177,102 @@ export default function PlaylistScreen() {
 
   const username = server?.username;
   const exclusive = username ? isPlaylistExclusive(data, username) : false;
-  const canEdit = Boolean(
-    !offline && username && (!data.owner || data.owner === username),
-  );
+  const canEdit = canEditPlaylist(data, username, { offline });
+
+  const rename = async (name: string) => {
+    if (!server || !canEdit || manageBusy) return;
+    setManageBusy(true);
+    setManageError(null);
+    try {
+      await updatePlaylist(server, data.id, { name });
+      invalidatePlaylistQueries();
+      setRenameOpen(false);
+    } catch (cause) {
+      setManageError(
+        cause instanceof Error ? cause.message : 'Could not rename the playlist.',
+      );
+    } finally {
+      setManageBusy(false);
+    }
+  };
+
+  const toggleVisibility = async () => {
+    if (!server || !canEdit || manageBusy || data.public === undefined) return;
+    setManageBusy(true);
+    setManageError(null);
+    try {
+      await updatePlaylist(server, data.id, { public: !data.public });
+      invalidatePlaylistQueries();
+    } catch (cause) {
+      setManageError(
+        cause instanceof Error ? cause.message : 'Could not update the playlist.',
+      );
+    } finally {
+      setManageBusy(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!server || !canEdit || manageBusy) return;
+    setManageBusy(true);
+    setManageError(null);
+    try {
+      await deletePlaylist(server, data.id);
+      await removeCollection(data.id).catch(() => undefined);
+      if (pinned) togglePlaylistPin(data);
+      if (trashPlaylistIds[serverKey(server)] === data.id) {
+        setTrashPlaylist(serverKey(server), null);
+      }
+      invalidatePlaylistQueries();
+      setDeleteOpen(false);
+      showToast({ message: `Deleted “${data.name}”.`, tone: 'success' });
+      router.back();
+    } catch (cause) {
+      setManageError(
+        cause instanceof Error ? cause.message : 'Could not delete the playlist.',
+      );
+    } finally {
+      setManageBusy(false);
+    }
+  };
+
+  const moreItems = [
+    {
+      label: 'Rename playlist',
+      icon: <Pencil size={18} color={theme.colors.textSecondary} />,
+      onPress: () => {
+        setMoreOpen(false);
+        setManageError(null);
+        setRenameOpen(true);
+      },
+    },
+    ...(data.public !== undefined
+      ? [
+          {
+            label: data.public ? 'Make private' : 'Make public',
+            icon:
+              data.public ? (
+                <Lock size={18} color={theme.colors.textSecondary} />
+              ) : (
+                <Globe size={18} color={theme.colors.textSecondary} />
+              ),
+            onPress: () => {
+              setMoreOpen(false);
+              void toggleVisibility();
+            },
+          },
+        ]
+      : []),
+    {
+      label: 'Delete playlist',
+      icon: <Trash2 size={18} color={theme.colors.danger} />,
+      onPress: () => {
+        setMoreOpen(false);
+        setManageError(null);
+        setDeleteOpen(true);
+      },
+    },
+  ];
 
   const toggleExclusive = async () => {
     if (!server || !username || exclusiveBusy) return;
@@ -156,6 +287,52 @@ export default function PlaylistScreen() {
       setExclusiveError('Could not update this playlist. Try again.');
     } finally {
       setExclusiveBusy(false);
+    }
+  };
+
+  const removeTrack = async (track: Track) => {
+    if (!server || !canEdit) return;
+    const index = songs.findIndex((item) => item.id === track.id);
+    if (index < 0) return;
+    setManageError(null);
+    try {
+      await updatePlaylist(server, data.id, { songIndexToRemove: index });
+      invalidatePlaylistQueries();
+      await playlist.refetch();
+      showToast({ message: `Removed “${track.title}”.`, tone: 'success' });
+    } catch (cause) {
+      showToast({
+        message:
+          cause instanceof Error ? cause.message : 'Could not remove this track.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const removeTracks = async (tracksToRemove: Track[]) => {
+    if (!server || !canEdit || tracksToRemove.length === 0) return;
+    const indexes = tracksToRemove
+      .map((track) => songs.findIndex((item) => item.id === track.id))
+      .filter((index) => index >= 0)
+      .sort((a, b) => b - a);
+    if (!indexes.length) return;
+    setManageError(null);
+    try {
+      for (const index of indexes) {
+        await updatePlaylist(server, data.id, { songIndexToRemove: index });
+      }
+      invalidatePlaylistQueries();
+      await playlist.refetch();
+      showToast({
+        message: `Removed ${indexes.length} track${indexes.length === 1 ? '' : 's'}.`,
+        tone: 'success',
+      });
+    } catch (cause) {
+      showToast({
+        message:
+          cause instanceof Error ? cause.message : 'Could not remove these tracks.',
+        tone: 'error',
+      });
     }
   };
 
@@ -196,6 +373,16 @@ export default function PlaylistScreen() {
               fill={pinned ? theme.colors.accent : 'transparent'}
             />
           </IconButton>
+          {canEdit ? (
+            <IconButton
+              label="More playlist options"
+              size={40}
+              variant="soft"
+              onPress={() => setMoreOpen(true)}
+            >
+              <MoreHorizontal size={20} color={theme.colors.text} />
+            </IconButton>
+          ) : null}
         </View>
       </View>
       <View style={[styles.header, compact && styles.headerCompact]}>
@@ -217,6 +404,9 @@ export default function PlaylistScreen() {
           ) : null}
           {exclusiveError ? <ErrorNotice message={exclusiveError} /> : null}
           {shuffleError ? <ErrorNotice message={shuffleError} focus={false} /> : null}
+          {manageError && !deleteOpen ? (
+            <ErrorNotice message={manageError} focus={false} />
+          ) : null}
           <View style={styles.actions}>
             <Button
               label="Play"
@@ -242,6 +432,14 @@ export default function PlaylistScreen() {
               icon={<ListPlus size={16} color={theme.colors.textSecondary} />}
               onPress={() => addToQueue(songs, 'end')}
             />
+            {canEdit ? (
+              <Button
+                label="Add tracks"
+                variant="secondary"
+                icon={<Plus size={16} color={theme.colors.text} />}
+                onPress={() => setPickerOpen(true)}
+              />
+            ) : null}
             {offline ? null : (
               <DownloadButton
                 trackIds={songs.map((track) => track.id)}
@@ -295,7 +493,48 @@ export default function PlaylistScreen() {
         const track = visibleSongs[index];
         if (track) void playTracks(songs, songs.findIndex((item) => item.id === track.id));
       }}
+      onRemoveFromPlaylist={canEdit ? removeTrack : undefined}
+      onRemoveTracks={canEdit ? removeTracks : undefined}
+      selectable
     />
+    {canEdit ? (
+      <ActionSheet
+        visible={moreOpen}
+        title={data.name}
+        items={moreItems}
+        onClose={() => setMoreOpen(false)}
+      />
+    ) : null}
+    <PlaylistNameSheet
+      visible={renameOpen}
+      title="Rename playlist"
+      submitLabel="Rename"
+      initialName={data.name}
+      busy={manageBusy}
+      error={renameOpen ? manageError : null}
+      onClose={() => setRenameOpen(false)}
+      onSubmit={(name) => void rename(name)}
+    />
+    <ConfirmSheet
+      visible={deleteOpen}
+      title="Delete playlist?"
+      message={`“${data.name}” will be removed from the server. Downloaded tracks that are not in another downloaded album or playlist will also be removed from this device. This cannot be undone.`}
+      confirmLabel="Delete playlist"
+      danger
+      busy={manageBusy}
+      error={deleteOpen ? manageError : null}
+      onClose={() => setDeleteOpen(false)}
+      onConfirm={() => void confirmDelete()}
+    />
+    {canEdit ? (
+      <TrackPickerSheet
+        visible={pickerOpen}
+        playlistId={data.id}
+        existingTrackIds={songs.map((track) => track.id)}
+        onClose={() => setPickerOpen(false)}
+        onAdded={() => void playlist.refetch()}
+      />
+    ) : null}
     </>
   );
 }

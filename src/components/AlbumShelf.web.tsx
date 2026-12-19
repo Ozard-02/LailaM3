@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { FlatList, View } from 'react-native';
 import type { Album } from '@/core/models';
 import { AlbumCard } from './AlbumCard';
@@ -12,6 +12,8 @@ export interface AlbumShelfProps {
   onEndReached?: () => void;
   ListEmptyComponent?: ReactElement | null;
   ListFooterComponent?: ReactElement | null;
+  initialScrollOffset?: number;
+  onScrollOffset?: (offset: number) => void;
 }
 
 /**
@@ -28,9 +30,28 @@ export function AlbumShelf({
   onEndReached,
   ListEmptyComponent,
   ListFooterComponent,
+  initialScrollOffset,
+  onScrollOffset,
 }: AlbumShelfProps) {
+  const listRef = useRef<{ scrollToOffset: (params: { offset: number; animated?: boolean }) => void } | null>(
+    null,
+  );
+  const restored = useRef(false);
+
+  useEffect(() => {
+    if (restored.current || !initialScrollOffset || initialScrollOffset <= 0 || data.length === 0) {
+      return;
+    }
+    restored.current = true;
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data.length, initialScrollOffset]);
+
   return (
     <FlatList
+      ref={listRef as never}
       key={`albums-${numColumns}`}
       testID="album-shelf"
       style={{ flex: 1, minHeight: 0 }}
@@ -53,6 +74,12 @@ export function AlbumShelf({
       removeClippedSubviews
       ListEmptyComponent={ListEmptyComponent ?? undefined}
       ListFooterComponent={ListFooterComponent ?? undefined}
+      onScroll={
+        onScrollOffset
+          ? (event) => onScrollOffset(event.nativeEvent.contentOffset.y)
+          : undefined
+      }
+      scrollEventThrottle={200}
     />
   );
 }

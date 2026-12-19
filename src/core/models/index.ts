@@ -70,6 +70,10 @@ export interface Playlist {
   songCount?: number;
   duration?: number;
   coverArt?: string;
+  /** Synced M3U or smart playlist; the server will reject edits. */
+  readonly?: boolean;
+  /** Whether other users can see the playlist. */
+  public?: boolean;
   songs?: Track[];
 }
 

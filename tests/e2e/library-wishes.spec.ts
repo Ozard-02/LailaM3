@@ -79,8 +79,8 @@ test.describe('library wishes', () => {
   }) => {
     await login(page);
     await disableRadio(page);
-    await page.goto('/artist/ar-1');
-    await expect(page.getByRole('heading', { name: 'Blue Harbor' })).toBeVisible();
+    await page.goto('/artist/ar-2');
+    await expect(page.getByRole('heading', { name: 'Cassette Club' })).toBeVisible();
     await page.getByRole('button', { name: 'Shuffle', exact: true }).click();
     await expect(page.getByRole('button', { name: /Now playing:/ })).toBeVisible();
 

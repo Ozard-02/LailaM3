@@ -1,4 +1,4 @@
-import { Download, ListPlus, ListStart, MoreHorizontal, Pause, Play } from '@/ui/icons';
+import { Check, Download, ListPlus, ListStart, MoreHorizontal, Pause, Play } from '@/ui/icons';
 import { useCallback } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
@@ -25,6 +25,11 @@ export interface TrackRowProps {
   onPlay: () => void;
   /** Opens the per-track menu; the row also triggers it on long press. */
   onMore?: () => void;
+  /** Long-press entry into multi-select; replaces the menu long-press. */
+  onSelect?: () => void;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelected?: () => void;
 }
 
 export function TrackRow({
@@ -33,6 +38,10 @@ export function TrackRow({
   showArtwork = true,
   onPlay,
   onMore,
+  onSelect,
+  selectionMode = false,
+  selected = false,
+  onToggleSelected,
 }: TrackRowProps) {
   const theme = useTheme();
   const { isCurrent, isPlaying } = usePlayerStore(
@@ -71,8 +80,8 @@ export function TrackRow({
   );
 
   const { gesture, contentStyle, leftOpacity, rightOpacity, consumeSwipePress } = useSwipeRow({
-    leftEnabled: swipeRightAction !== 'none',
-    rightEnabled: swipeLeftAction !== 'none',
+    leftEnabled: !selectionMode && swipeRightAction !== 'none',
+    rightEnabled: !selectionMode && swipeLeftAction !== 'none',
     onLeft: swipeRight,
     onRight: swipeLeft,
   });
@@ -140,33 +149,65 @@ export function TrackRow({
         >
           <View style={styles.row}>
             <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel={`${isPlaying ? 'Pause' : 'Play'} ${track.title} by ${track.artist ?? 'unknown artist'}`}
-              accessibilityActions={
-                onMore ? [{ name: 'more', label: 'More options' }] : undefined
+              accessibilityRole={selectionMode ? 'checkbox' : 'button'}
+              accessibilityLabel={
+                selectionMode
+                  ? `${selected ? 'Deselect' : 'Select'} ${track.title}`
+                  : `${isPlaying ? 'Pause' : 'Play'} ${track.title} by ${track.artist ?? 'unknown artist'}`
               }
+              accessibilityState={selectionMode ? { checked: selected } : undefined}
+              aria-checked={selectionMode ? selected : undefined}
+              accessibilityActions={[
+                ...(onMore ? [{ name: 'more', label: 'More options' }] : []),
+                ...(onSelect ? [{ name: 'select', label: 'Select' }] : []),
+              ]}
               onAccessibilityAction={(event) => {
                 if (event.nativeEvent.actionName === 'more') onMore?.();
+                if (event.nativeEvent.actionName === 'select') onSelect?.();
               }}
               onPress={() => {
                 if (consumeSwipePress()) return;
+                if (selectionMode) {
+                  onToggleSelected?.();
+                  return;
+                }
                 if (isCurrent) void toggle();
                 else onPlay();
               }}
-              onLongPress={
-                onMore
-                  ? () => {
-                      selectFeedback();
-                      onMore();
-                    }
-                  : undefined
-              }
+              onLongPress={() => {
+                if (selectionMode) {
+                  selectFeedback();
+                  onToggleSelected?.();
+                  return;
+                }
+                if (onSelect) {
+                  selectFeedback();
+                  onSelect();
+                  return;
+                }
+                if (onMore) {
+                  selectFeedback();
+                  onMore();
+                }
+              }}
               delayLongPress={220}
               haptic={false}
               containerStyle={styles.main}
               style={styles.mainInner}
             >
-            {typeof index === 'number' ? (
+            {selectionMode ? (
+              <View
+                style={[
+                  styles.check,
+                  {
+                    borderColor: selected ? theme.colors.accent : theme.colors.border,
+                    backgroundColor: selected ? theme.colors.accent : 'transparent',
+                  },
+                ]}
+              >
+                {selected ? <Check size={13} color={theme.colors.background} /> : null}
+              </View>
+            ) : typeof index === 'number' ? (
               <View style={styles.index}>
                 {isPlaying ? (
                   <View style={styles.bars}>
@@ -279,6 +320,15 @@ const styles = StyleSheet.create({
   index: {
     width: 26,
     alignItems: 'center',
+  },
+  check: {
+    width: 20,
+    height: 20,
+    marginHorizontal: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   bars: {
     flexDirection: 'row',

@@ -1,6 +1,6 @@
 import { VirtualList } from '@/components/VirtualList';
 import { useRouter } from 'expo-router';
-import { Disc3, ListMusic, Mic2, Search as SearchIcon, Tags, X } from '@/ui/icons';
+import { Disc3, ListMusic, Mic2, Plus, Search as SearchIcon, Tags, X } from '@/ui/icons';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import type { Album, Artist, Genre, Playlist, Track } from '@/core/models';
@@ -19,11 +19,16 @@ import { ArtistRow } from '@/components/ArtistRow';
 import { FavouriteCard } from '@/components/FavouriteCard';
 import { OfflineNotice } from '@/components/OfflineNotice';
 import { PlaylistCard } from '@/components/PlaylistCard';
+import { PlaylistNameSheet } from '@/components/PlaylistNameSheet';
 import { Screen } from '@/components/Screen';
 import { TrackMoreSheet } from '@/components/TrackMoreSheet';
 import { TrackRow } from '@/components/TrackRow';
+import { createPlaylist } from '@/core/subsonic/client';
+import { invalidatePlaylistQueries } from '@/services/query';
 import { useAlbumPages, useArtists, useGenres, usePlaylists, useSearch } from '@/hooks/useLibrary';
 import { useBottomChromeInset } from '@/hooks/useBottomChromeInset';
+import { useAuthStore } from '@/stores/auth';
+import { useBrowseStore, type LibraryTab as Tab } from '@/stores/browse';
 import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
 import { usePlayerStore } from '@/stores/player';
 import { useUIStore } from '@/stores/ui';
@@ -38,8 +43,8 @@ import { Skeleton } from '@/ui/Skeleton';
 import { Text } from '@/ui/Text';
 import { buildSearchItems, searchItemKey, type SearchItem } from '@/utils/searchItems';
 
-type Tab = 'albums' | 'artists' | 'playlists' | 'genres';
-
+const GAP = 18;
+const MIN_CARD = 150;
 // Module scope keeps the identity stable, so the search index is rebuilt only
 // when the data (or pinyin) changes, not on every render.
 const albumValues = (album: Album) => [album.name, album.artist];
@@ -54,9 +59,6 @@ const TABS: { key: Tab; label: string; icon: typeof Disc3 }[] = [
   { key: 'playlists', label: 'Playlists', icon: ListMusic },
   { key: 'genres', label: 'Genres', icon: Tags },
 ];
-
-const GAP = 18;
-const MIN_CARD = 150;
 
 function columnsFor(width: number): number {
   return Math.max(2, Math.floor((width + GAP) / (MIN_CARD + GAP)));
@@ -73,12 +75,19 @@ export default function LibraryScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const [bodyWidth, setBodyWidth] = useState(0);
-  const [tab, setTab] = useState<Tab>('albums');
-  const [search, setSearch] = useState('');
+  const tab = useBrowseStore((state) => state.libraryTab);
+  const setTab = useBrowseStore((state) => state.setLibraryTab);
+  const search = useBrowseStore((state) => state.librarySearch);
+  const setSearch = useBrowseStore((state) => state.setLibrarySearch);
   const [songQuery, setSongQuery] = useState('');
   const [moreTrack, setMoreTrack] = useState<Track | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   const searchFocusRequest = useUIStore((state) => state.searchFocusRequest);
+  const showToast = useUIStore((state) => state.showToast);
+  const server = useAuthStore((state) => state.server);
   const albums = useAlbumPages('alphabeticalByName', 120);
   const artists = useArtists();
   const playlists = usePlaylists();
@@ -87,6 +96,13 @@ export default function LibraryScreen() {
   const offlineIndex = useOfflineStore((state) => state.index);
   const playTracks = usePlayerStore((state) => state.playTracks);
   const chromeInset = useBottomChromeInset();
+  const savedScroll = (target: Tab, columns: number): number => {
+    const saved = useBrowseStore.getState().libraryScroll[target];
+    return saved && saved.columns === columns ? saved.offset : 0;
+  };
+  const recordScroll = (target: Tab, columns: number) => (offset: number) => {
+    useBrowseStore.getState().setLibraryScroll(target, { offset, columns });
+  };
 
   const horizontalPadding = width < 600 ? 16 : 28;
   // `Screen` sits beside a sidebar/rail on wide layouts; the window width is
@@ -243,6 +259,28 @@ export default function LibraryScreen() {
   const listEmpty = (message: string, title: string) => (
     <EmptyState title={title} message={message} />
   );
+
+  const createAndOpen = async (name: string) => {
+    if (!server) return;
+    setCreateBusy(true);
+    setCreateError(null);
+    try {
+      const created = await createPlaylist(server, { name });
+      invalidatePlaylistQueries();
+      setCreateOpen(false);
+      if (created?.id) {
+        router.push(`/(main)/playlist/${created.id}` as never);
+      } else {
+        showToast({ message: `Created “${name}”.`, tone: 'success' });
+      }
+    } catch (cause) {
+      setCreateError(
+        cause instanceof Error ? cause.message : 'Could not create the playlist.',
+      );
+    } finally {
+      setCreateBusy(false);
+    }
+  };
 
   const header = <OfflineNotice />;
 
@@ -403,6 +441,20 @@ export default function LibraryScreen() {
             })}
           </View>
 
+          {tab === 'playlists' && !offline ? (
+            <View style={styles.playlistActions}>
+              <Button
+                label="New playlist"
+                size="sm"
+                icon={<Plus size={15} color="#fff" />}
+                onPress={() => {
+                  setCreateError(null);
+                  setCreateOpen(true);
+                }}
+              />
+            </View>
+          ) : null}
+
           {tab === 'albums' ? (
             <AlbumShelf
               data={albumData}
@@ -410,6 +462,8 @@ export default function LibraryScreen() {
               cardWidth={albumCardWidth}
               gap={GAP}
               contentBottom={chromeInset + 32}
+              initialScrollOffset={savedScroll('albums', albumColumns)}
+              onScrollOffset={recordScroll('albums', albumColumns)}
               onEndReached={() => {
                 if (albums.hasNextPage && !albums.isFetchingNextPage) {
                   void albums.fetchNextPage();
@@ -466,6 +520,8 @@ export default function LibraryScreen() {
               keyExtractor={(item) => item.id}
               renderItem={({ item }) => <ArtistRow artist={item} />}
               contentContainerStyle={{ paddingBottom: chromeInset + 32 }}
+              initialScrollOffset={savedScroll('artists', 1)}
+              onScrollOffset={recordScroll('artists', 1)}
               ListEmptyComponent={
                 !offline && artists.isError ? (
                   <ErrorState
@@ -510,6 +566,8 @@ export default function LibraryScreen() {
                 </View>
               )}
               contentContainerStyle={{ paddingBottom: chromeInset + 32 }}
+              initialScrollOffset={savedScroll('playlists', playlistColumns)}
+              onScrollOffset={recordScroll('playlists', playlistColumns)}
               ListEmptyComponent={
                 !offline && playlists.isError ? (
                   <ErrorState
@@ -536,7 +594,20 @@ export default function LibraryScreen() {
                     message={
                       offline
                         ? 'Download a playlist while online to see it here.'
-                        : 'Create a playlist in Navidrome and it will appear here.'
+                        : 'Create a playlist here, then add tracks from an album or search.'
+                    }
+                    action={
+                      !offline ? (
+                        <Button
+                          label="New playlist"
+                          size="sm"
+                          icon={<Plus size={15} color="#fff" />}
+                          onPress={() => {
+                            setCreateError(null);
+                            setCreateOpen(true);
+                          }}
+                        />
+                      ) : undefined
                     }
                   />
                 )
@@ -563,6 +634,8 @@ export default function LibraryScreen() {
                 </View>
               )}
               contentContainerStyle={{ paddingBottom: chromeInset + 32 }}
+              initialScrollOffset={savedScroll('genres', genreColumns)}
+              onScrollOffset={recordScroll('genres', genreColumns)}
               ListEmptyComponent={
                 !offline && genres.isError ? (
                   <ErrorState
@@ -600,6 +673,18 @@ export default function LibraryScreen() {
       {moreTrack ? (
         <TrackMoreSheet track={moreTrack} onClose={() => setMoreTrack(null)} />
       ) : null}
+      <PlaylistNameSheet
+        visible={createOpen}
+        title="New playlist"
+        submitLabel="Create"
+        busy={createBusy}
+        error={createError}
+        onClose={() => {
+          setCreateOpen(false);
+          setCreateError(null);
+        }}
+        onSubmit={(name) => void createAndOpen(name)}
+      />
     </>
   );
 }
@@ -613,6 +698,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     flexWrap: 'wrap',
+  },
+  playlistActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
   },
   grid: {
     flexDirection: 'row',

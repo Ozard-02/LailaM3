@@ -262,6 +262,7 @@ export default function AlbumScreen() {
         header={header}
         parentAlbumId={data.id}
         onPlay={(index) => void playTracks(songs, index)}
+        selectable
       />
       <ActionSheet
         visible={moreOpen}

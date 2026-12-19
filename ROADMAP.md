@@ -20,6 +20,9 @@ live in [`docs/testing.md`](docs/testing.md).
   reduced motion, 1x covers and no parked-player artwork work.
 - Library work landed: artist shuffle, virtualised Favourites and collapsible
   settings sections.
+- Playlist management and browse state landed: in-app create/rename/delete,
+  visibility, search-based track picker, multi-select, restored Search/Library
+  state and session-only recent searches.
 - The Android engine is a local Media3 module. It replaces the previous RNTP
   baseline and removes the non-commercial license blocker. Up Next and repeat
   mode are mirrored onto the native queue without reloading the active item.
@@ -55,6 +58,12 @@ live in [`docs/testing.md`](docs/testing.md).
 - Pinned albums, playlists and favourites on Home.
 - Recently played, recently added and downloaded-only views.
 - Album/playlist actions: play next, add to queue, add to playlist, pin.
+- Playlist management in-app: create (empty or from selected tracks), rename,
+  delete, public/private, add tracks with a picker, remove one or many tracks.
+- Search, Library tab, playlist filter and scroll positions restore on Back;
+  recent searches are session-only.
+- Multi-select on album, playlist and favourites lists with batch queue,
+  playlist, download and remove actions.
 
 ### Downloads
 
@@ -113,8 +122,8 @@ live in [`docs/testing.md`](docs/testing.md).
 
 ## Test baseline
 
-- 235 unit tests in 33 files.
-- 91 default E2E checks across Chromium desktop, the mobile viewport and one
+- 251 unit tests in 36 files.
+- 101 default E2E checks across Chromium desktop, the mobile viewport and one
   Firefox seek check, plus an 11-check desktop `@smoke` tier.
 - Typecheck, lint, unit tests, the production web export and the full default E2E
   suite pass.

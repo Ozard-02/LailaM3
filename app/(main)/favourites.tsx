@@ -176,6 +176,7 @@ export default function FavouritesScreen() {
       header={header}
       footer={footer}
       onPlay={(index) => void playTracks(songs, index)}
+      selectable
     />
   );
 }

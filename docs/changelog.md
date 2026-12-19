@@ -3,6 +3,41 @@
 Dated implementation history. Current status and priorities live in
 `ROADMAP.md`; test commands and matrices live in `docs/testing.md`.
 
+## 2026-11-23
+
+Playlist management, browse state and multi-select.
+
+### Playlists
+
+- Create a playlist from Library → Playlists or from the Add-to-playlist sheet
+  with the selected tracks; rename, make public/private and delete from the
+  playlist’s More menu.
+- Search-based track picker inside a playlist; remove one track from its •••
+  menu or several from selection mode.
+- `createPlaylist` and `deletePlaylist` added to the client; `updatePlaylist`
+  now carries `name` and `public`. `readonly`/`public` are mapped and enforced
+  by a pure `canEditPlaylist` rule (also used by the Add-to-playlist and Trash
+  pickers).
+- Deleting a downloaded playlist removes its local collection, keeping tracks
+  shared with another downloaded album or playlist.
+- The mock server playlists are mutable and support create/update/delete,
+  membership and a read-only fixture.
+
+### Search and browse state
+
+- Session-only browse store restores the Search query/deep scan, Library tab
+  and search, per-playlist filter and per-tab scroll positions after Back.
+- Recent searches are session-only (max 8, deduplicated, clearable).
+- Library lists restore scroll offsets and reset them when the column count
+  changes.
+
+### Multi-select
+
+- Select button or long-press enters selection mode on album, playlist and
+  favourites track lists; ••• keeps the per-track menu.
+- Batch Play, add to queue, add to playlist, download and remove-from-playlist
+  in a floating bar; Escape/back exits.
+
 ## 2026-11-22
 
 Forced dark theme by default.

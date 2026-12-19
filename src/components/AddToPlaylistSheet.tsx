@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Heart, Lock, Music2, Shuffle, X } from '@/ui/icons';
+import { Check, Heart, Lock, Music2, Plus, Shuffle, X } from '@/ui/icons';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Track } from '@/core/models';
+import { canEditPlaylist } from '@/core/playlist/access';
 import { FAVOURITES_COLLECTION } from '@/core/offline';
-import { getPlaylist, star, updatePlaylist } from '@/core/subsonic/client';
+import { createPlaylist, getPlaylist, star, updatePlaylist } from '@/core/subsonic/client';
 import { queryKeys } from '@/core/queryKeys';
 import { usePlaylists } from '@/hooks/useLibrary';
 import { invalidatePlaylistQueries } from '@/services/query';
@@ -14,6 +15,7 @@ import { isOfflineNow, useOfflineStore } from '@/stores/offline';
 import { useTheme } from '@/theme/ThemeProvider';
 import { Button } from '@/ui/Button';
 import { IconButton } from '@/ui/IconButton';
+import { Input } from '@/ui/Input';
 import { PressableScale } from '@/ui/PressableScale';
 import { BottomSheetModal } from '@/ui/BottomSheetModal';
 import { Text } from '@/ui/Text';
@@ -34,6 +36,9 @@ export function AddToPlaylistSheet({
   const [favouriteOverride, setFavouriteOverride] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const offlineNow = isOfflineNow();
 
   const uniqueTracks = useMemo(() => {
     const seen = new Set<string>();
@@ -130,10 +135,11 @@ export function AddToPlaylistSheet({
       }
       for (const [playlistId, desired] of playlistOverrides) {
         const playlist = visiblePlaylists.find((item) => item.id === playlistId);
-        const readOnly = Boolean(
-          playlist?.owner && server.username && playlist.owner !== server.username,
-        );
-        if (!playlist || readOnly) continue;
+        if (!playlist) continue;
+        const readOnly = !canEditPlaylist(playlist, server.username, {
+          offline: isOfflineNow(),
+        });
+        if (readOnly) continue;
         const full = await getPlaylist(server, playlistId);
         const songs = full.songs ?? [];
         if (desired) {
@@ -175,6 +181,24 @@ export function AddToPlaylistSheet({
       onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update the playlist.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitCreate = async () => {
+    if (!server || !newName.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await createPlaylist(server, {
+        name: newName.trim(),
+        songIds: uniqueTracks.map((track) => track.id),
+      });
+      invalidatePlaylistQueries();
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not create the playlist.');
     } finally {
       setBusy(false);
     }
@@ -228,9 +252,9 @@ export function AddToPlaylistSheet({
           </View>
         ) : null}
         {visiblePlaylists.map((playlist) => {
-          const readOnly = Boolean(
-            playlist.owner && server?.username && playlist.owner !== server.username,
-          );
+          const readOnly = !canEditPlaylist(playlist, server?.username, {
+            offline: offlineNow,
+          });
           const excluded = Boolean(
             playlist.comment?.includes(`#${server?.username ?? ''}-exclusive`),
           );
@@ -274,9 +298,54 @@ export function AddToPlaylistSheet({
             />
           );
         })}
+        {offlineNow ? null : creating ? (
+          <View style={styles.createBox}>
+            <Input
+              placeholder="New playlist name"
+              value={newName}
+              onChangeText={setNewName}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => void submitCreate()}
+              maxLength={80}
+            />
+            <View style={styles.createActions}>
+              <Button
+                label="Cancel"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onPress={() => {
+                  setCreating(false);
+                  setNewName('');
+                }}
+              />
+              <Button
+                label="Create"
+                size="sm"
+                disabled={!newName.trim() || busy}
+                loading={busy}
+                onPress={() => void submitCreate()}
+              />
+            </View>
+          </View>
+        ) : (
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="New playlist"
+            haptic={false}
+            onPress={() => setCreating(true)}
+            style={styles.newRow}
+          >
+            <Plus size={16} color={theme.colors.textTertiary} />
+            <Text variant="callout">New playlist…</Text>
+          </PressableScale>
+        )}
         {!playlists.isLoading && visiblePlaylists.length === 0 ? (
           <Text variant="caption" tone="tertiary" style={styles.empty}>
-            No playlists yet. Create one in Navidrome first.
+            {offlineNow
+              ? 'No playlists available offline. Reconnect to create or edit one.'
+              : 'No playlists yet. Create one here and the selected tracks will be added.'}
           </Text>
         ) : null}
       </ScrollView>
@@ -412,6 +481,24 @@ const styles = StyleSheet.create({
   },
   empty: {
     paddingVertical: 12,
+  },
+  newRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 48,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    marginTop: 4,
+  },
+  createBox: {
+    gap: 8,
+    marginTop: 4,
+  },
+  createActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
   },
   error: {
     marginTop: 4,
