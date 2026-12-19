@@ -8,7 +8,7 @@ import {
   buildUrl,
   normalizeBaseUrl,
 } from '@/core/subsonic/params';
-import { redactString } from '@/core/utils/redact';
+import { redactString, redactValue } from '@/core/utils/redact';
 import type { ServerConfig } from '@/core/models';
 
 const apiKeyServer: ServerConfig = {
@@ -101,6 +101,16 @@ describe('subsonic params', () => {
     expect(redacted).not.toContain('abc&');
     expect(redacted).not.toContain('secret');
     expect(redacted).toContain('[redacted]');
+  });
+
+  it('redacts bearer tokens and native auth headers', () => {
+    expect(redactString('Authorization: Bearer abc.def.ghi')).not.toContain('abc.def.ghi');
+    expect(
+      redactValue({ 'X-ND-Authorization': 'Bearer abc.def', Authorization: 'Basic xyz' }),
+    ).toEqual({
+      'X-ND-Authorization': '[redacted]',
+      Authorization: '[redacted]',
+    });
   });
 });
 

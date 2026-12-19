@@ -3,6 +3,7 @@ import { WifiOff } from '@/ui/icons';
 import { StyleSheet, View } from 'react-native';
 import { useEffectiveOffline } from '@/stores/offline';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { PressableScale } from '@/ui/PressableScale';
 import { Text } from '@/ui/Text';
 
@@ -22,14 +23,14 @@ export function OfflineNotice() {
       style={[
         styles.root,
         {
-          backgroundColor: theme.colors.accentSoft,
-          borderColor: theme.colors.accent,
-          borderRadius: theme.radius.md,
+          backgroundColor: theme.colors.elevated,
+          borderColor: theme.colors.borderStrong,
+          borderRadius: theme.radius.card,
         },
       ]}
     >
-      <View style={[styles.icon, { backgroundColor: theme.colors.accent }]}>
-        <WifiOff size={16} color={theme.colors.background} />
+      <View style={[styles.icon, { backgroundColor: theme.colors.accentSoft }]}>
+        <WifiOff size={16} color={theme.colors.accent} />
       </View>
       <View style={styles.text}>
         <Text variant="callout">Offline · downloads only</Text>
@@ -52,7 +53,7 @@ const styles = StyleSheet.create({
   icon: {
     width: 32,
     height: 32,
-    borderRadius: 10,
+    borderRadius: radius.artwork,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -8,6 +8,7 @@ import { useSearch } from '@/hooks/useLibrary';
 import { invalidatePlaylistQueries } from '@/services/query';
 import { useAuthStore } from '@/stores/auth';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Artwork } from '@/ui/Artwork';
 import { BottomSheetModal } from '@/ui/BottomSheetModal';
 import { Button } from '@/ui/Button';
@@ -196,7 +197,11 @@ export function TrackPickerSheet({
                   <Check size={13} color={theme.colors.background} />
                 ) : null}
               </View>
-              <Artwork coverArt={track.coverArt} size={38} radius={7} />
+              <Artwork
+                coverArt={track.coverArt}
+                size={38}
+                radius={theme.radius.artwork}
+              />
               <View style={styles.rowText}>
                 <Text variant="callout" numberOfLines={1}>
                   {track.title}
@@ -232,8 +237,8 @@ export function TrackPickerSheet({
 const styles = StyleSheet.create({
   sheet: {
     maxHeight: '82%',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     paddingTop: 18,
     paddingHorizontal: 18,
@@ -258,14 +263,14 @@ const styles = StyleSheet.create({
     gap: 10,
     minHeight: 54,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: radius.card,
     paddingHorizontal: 10,
     marginBottom: 8,
   },
   check: {
     width: 20,
     height: 20,
-    borderRadius: 6,
+    borderRadius: radius.pill,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

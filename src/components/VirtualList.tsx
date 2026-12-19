@@ -20,6 +20,8 @@ export interface VirtualListProps<T> {
   testID?: string;
   /** Restore the scroll position after remounting a tab. */
   initialScrollOffset?: number;
+  /** Re-apply `initialScrollOffset` when switching tabs/modes on one list. */
+  scrollKey?: string;
   /** Report the scroll offset for the browse session store. */
   onScrollOffset?: (offset: number) => void;
 }
@@ -41,14 +43,26 @@ export function VirtualList<T>({
   showsVerticalScrollIndicator = false,
   testID,
   initialScrollOffset,
+  scrollKey,
   onScrollOffset,
 }: VirtualListProps<T>) {
   const listRef = useRef<{ scrollToOffset: (params: { offset: number; animated?: boolean }) => void } | null>(
     null,
   );
   const restored = useRef(false);
+  const appliedKey = useRef<string | null>(null);
 
   useEffect(() => {
+    if (scrollKey !== undefined) {
+      if (appliedKey.current === scrollKey) return;
+      const offset = Math.max(0, initialScrollOffset ?? 0);
+      if (offset > 0 && data.length === 0) return;
+      appliedKey.current = scrollKey;
+      const frame = requestAnimationFrame(() => {
+        listRef.current?.scrollToOffset({ offset, animated: false });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     if (restored.current || !initialScrollOffset || initialScrollOffset <= 0 || data.length === 0) {
       return;
     }
@@ -57,7 +71,7 @@ export function VirtualList<T>({
       listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
     });
     return () => cancelAnimationFrame(frame);
-  }, [data.length, initialScrollOffset]);
+  }, [data.length, initialScrollOffset, scrollKey]);
 
   return (
     <FlashList

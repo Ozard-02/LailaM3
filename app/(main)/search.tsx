@@ -4,14 +4,16 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { AlbumGrid } from '@/components/AlbumGrid';
 import { ArtistRow } from '@/components/ArtistRow';
 import { Screen } from '@/components/Screen';
-import { SectionHeader } from '@/components/SectionHeader';
+import { SectionHeader } from '@/ui/SectionHeader';
 import { TrackMoreSheet } from '@/components/TrackMoreSheet';
 import { TrackRow } from '@/components/TrackRow';
 import { useAlbumPages, useArtists, useSearch } from '@/hooks/useLibrary';
+import { useOfflineAlbums, useOfflineArtists, useOfflineSearch } from '@/hooks/useOfflineLibrary';
 import type { Album, Artist, Track } from '@/core/models';
 import { filterSearch } from '@/core/search/text';
 import { useSearchIndex } from '@/hooks/useSearchIndex';
 import { useBrowseStore } from '@/stores/browse';
+import { useEffectiveOffline } from '@/stores/offline';
 import { usePlayerStore } from '@/stores/player';
 import { useTheme } from '@/theme/ThemeProvider';
 import { EmptyState } from '@/ui/EmptyState';
@@ -37,7 +39,11 @@ export default function SearchScreen() {
   const recentSearches = useBrowseStore((state) => state.recentSearches);
   const addRecentSearch = useBrowseStore((state) => state.addRecentSearch);
   const [moreTrack, setMoreTrack] = useState<Track | null>(null);
-  const search = useSearch(query);
+  const offline = useEffectiveOffline();
+  const search = useSearch(offline ? '' : query);
+  const offlineSongs = useOfflineSearch(query, offline);
+  const offlineAlbumsQuery = useOfflineAlbums(offline);
+  const offlineArtistsQuery = useOfflineArtists(offline);
   const playTracks = usePlayerStore((state) => state.playTracks);
   const deepAlbums = useAlbumPages('alphabeticalByName', 500, { enabled: deep });
   const deepArtists = useArtists({ enabled: deep });
@@ -61,7 +67,20 @@ export default function SearchScreen() {
     void fetchNextPage();
   }, [deep, fetchNextPage, hasNextPage, isFetchingNextPage]);
 
-  const result = search.data;
+  const offlineAlbumIndex = useSearchIndex(offlineAlbumsQuery.data, albumValues);
+  const offlineArtistIndex = useSearchIndex(offlineArtistsQuery.data, artistValues);
+  const offlineResult = useMemo(
+    () => ({
+      songs: offlineSongs.data,
+      albums: filterSearch(offlineAlbumIndex, query),
+      artists: filterSearch(offlineArtistIndex, query),
+    }),
+    [offlineSongs.data, offlineAlbumIndex, offlineArtistIndex, query],
+  );
+  const result = offline ? offlineResult : search.data;
+  const searchLoading = offline
+    ? offlineSongs.loading || offlineAlbumsQuery.loading || offlineArtistsQuery.loading
+    : search.isLoading;
   const deepAlbumData = useMemo(
     () => (deep ? (deepAlbums.data?.pages.flat() ?? []) : []),
     [deep, deepAlbums.data],
@@ -154,7 +173,7 @@ export default function SearchScreen() {
         />
       ) : null}
 
-      {query && hasResults && !deep ? (
+      {query && hasResults && !deep && !offline ? (
         <View style={styles.scanRow}>
           <Text variant="caption" tone="tertiary" style={styles.scanHint}>
             Server results only match metadata. Scan the album list for accents,
@@ -169,7 +188,7 @@ export default function SearchScreen() {
         </View>
       ) : null}
 
-      {search.isError ? (
+      {!offline && search.isError ? (
         <ErrorState
           title="Search failed"
           message={
@@ -181,10 +200,10 @@ export default function SearchScreen() {
         />
       ) : null}
 
-      {search.isLoading ? (
+      {searchLoading ? (
         <View style={styles.skeletons}>
           {Array.from({ length: 6 }).map((_, index) => (
-            <Skeleton key={index} style={{ width: '100%', height: 58, borderRadius: 8 }} />
+            <Skeleton key={index} style={{ width: '100%', height: 58, borderRadius: theme.radius.card }} />
           ))}
         </View>
       ) : null}
@@ -192,7 +211,7 @@ export default function SearchScreen() {
       {query &&
       result &&
       !search.isError &&
-      !search.isLoading &&
+      !searchLoading &&
       !hasResults &&
       !hasDeepResults ? (
         <EmptyState
@@ -220,7 +239,7 @@ export default function SearchScreen() {
       {deepLoading ? (
         <View style={styles.skeletons}>
           {Array.from({ length: 4 }).map((_, index) => (
-            <Skeleton key={index} style={{ width: '100%', height: 58, borderRadius: 8 }} />
+            <Skeleton key={index} style={{ width: '100%', height: 58, borderRadius: theme.radius.card }} />
           ))}
         </View>
       ) : null}

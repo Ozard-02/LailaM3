@@ -14,7 +14,13 @@ function originOf(url: string): string {
   }
 }
 
-async function probe(url: string): Promise<boolean> {
+interface ProbeAnswer {
+  protocol?: string;
+  versions?: number[];
+  stats?: { versions?: number[] };
+}
+
+async function probe(url: string): Promise<ProbeAnswer | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
@@ -23,11 +29,14 @@ async function probe(url: string): Promise<boolean> {
       // A browser drops a wildcard answer to a credentialed request.
       credentials: 'omit',
     });
-    if (!response.ok) return false;
-    const data = (await response.json()) as { protocol?: string; versions?: number[] };
-    return data.protocol === 'segue' && Array.isArray(data.versions) && data.versions.includes(1);
+    if (!response.ok) return null;
+    const data = (await response.json()) as ProbeAnswer;
+    if (data.protocol !== 'segue' || !Array.isArray(data.versions) || !data.versions.includes(1)) {
+      return null;
+    }
+    return data;
   } catch {
-    return false;
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -69,11 +78,14 @@ export async function discoverSegue(
   }
 
   for (const candidate of candidates) {
-    if (await probe(candidate.url)) {
+    const answer = await probe(candidate.url);
+    if (answer) {
       return {
         httpUrl: candidate.url,
         wsUrl: wsFromHttp(candidate.url),
         manual: candidate.manual,
+        stats:
+          Array.isArray(answer.stats?.versions) && answer.stats.versions.includes(1),
       };
     }
   }

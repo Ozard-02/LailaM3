@@ -1,6 +1,7 @@
 import { createElement, useState } from 'react';
 import { Platform } from 'react-native';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 
 /**
  * Web-only "skip to content" link. A real anchor gives native Enter/click
@@ -24,7 +25,7 @@ export function SkipLink() {
         top: focused ? 12 : -64,
         zIndex: 10000,
         padding: '8px 14px',
-        borderRadius: 8,
+        borderRadius: radius.artwork,
         border: `1px solid ${theme.colors.border}`,
         background: theme.colors.elevated,
         color: theme.colors.text,

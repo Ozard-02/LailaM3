@@ -1,4 +1,4 @@
-import type { OfflineTrack } from '@/core/offline';
+import type { OfflineCollection, OfflineTrack } from '@/core/offline';
 import type { OfflineDownloadTask, OfflineFiles } from '@/ports/offline';
 
 class UnsupportedTask implements OfflineDownloadTask {
@@ -60,4 +60,10 @@ export class WebOfflineFiles implements OfflineFiles {
   }
   async removeManifest(): Promise<void> {}
   async clearManifests(): Promise<void> {}
+  async saveCollectionManifest(): Promise<void> {}
+  async listCollectionManifests(): Promise<OfflineCollection[]> {
+    return [];
+  }
+  async removeCollectionManifest(): Promise<void> {}
+  async clearCollectionManifests(): Promise<void> {}
 }

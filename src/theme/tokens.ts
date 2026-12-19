@@ -12,20 +12,22 @@ export const spacing = {
   huge: 48,
 } as const;
 
+/**
+ * Radius ladder: artwork 10, card 16, sheet 22, pill full. Use the nearest
+ * rung instead of ad-hoc 8/12/14/18 surface radii.
+ */
 export const radius = {
-  artwork: 8,
-  sm: 10,
-  md: 16,
-  lg: 20,
-  xl: 28,
+  artwork: 10,
+  card: 16,
+  sheet: 22,
   pill: 999,
 } as const;
 
 /** Shared shape for the compact mini player and the floating bottom tabs. */
 export const chromeRadii = {
   pill: radius.pill,
-  rounded: radius.lg,
-  soft: radius.md,
+  rounded: radius.sheet,
+  soft: radius.card,
 } as const;
 
 export type ChromeRadius = keyof typeof chromeRadii;
@@ -102,60 +104,4 @@ export const fontFamily = Platform.select({
   default: undefined,
 });
 
-export const darkColors = {
-  background: '#0B0B0D',
-  surface: '#151518',
-  elevated: '#1C1C20',
-  elevated2: '#242429',
-  border: 'rgba(255,255,255,0.10)',
-  borderStrong: 'rgba(255,255,255,0.18)',
-  text: '#F5F5F7',
-  textSecondary: 'rgba(245,245,247,0.64)',
-  textTertiary: 'rgba(245,245,247,0.42)',
-  accent: '#FA2D48',
-  accentSolid: '#D91E3A',
-  accentSoft: 'rgba(250,45,72,0.16)',
-  success: '#32D74B',
-  warning: '#FFD60A',
-  danger: '#FF453A',
-  scrim: 'rgba(0,0,0,0.55)',
-} as const;
-
-export const lightColors = {
-  background: '#F7F7F8',
-  surface: '#FFFFFF',
-  elevated: '#FFFFFF',
-  elevated2: '#F0F0F2',
-  border: 'rgba(0,0,0,0.08)',
-  borderStrong: 'rgba(0,0,0,0.14)',
-  text: '#111113',
-  textSecondary: 'rgba(17,17,19,0.62)',
-  textTertiary: 'rgba(17,17,19,0.40)',
-  accent: '#E51B3D',
-  accentSolid: '#C91532',
-  accentSoft: 'rgba(229,27,61,0.12)',
-  success: '#1B9C33',
-  warning: '#B58900',
-  danger: '#D70015',
-  scrim: 'rgba(0,0,0,0.32)',
-} as const;
-
-export interface Colors {
-  background: string;
-  surface: string;
-  elevated: string;
-  elevated2: string;
-  border: string;
-  borderStrong: string;
-  text: string;
-  textSecondary: string;
-  textTertiary: string;
-  accent: string;
-  /** Solid accent for filled buttons; always dark enough for white text. */
-  accentSolid: string;
-  accentSoft: string;
-  success: string;
-  warning: string;
-  danger: string;
-  scrim: string;
-}
+export { darkColors, lightColors, type Colors } from './colors';

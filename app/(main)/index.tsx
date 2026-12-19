@@ -2,15 +2,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Play, Search as SearchIcon, Shuffle, Sparkles } from '@/ui/icons';
 import { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { getAlbum } from '@/core/subsonic/client';
 import type { Album, Playlist } from '@/core/models';
-import {
-  downloadedTracks,
-  offlineAlbums,
-  offlinePlaylists,
-  type OfflineIndex,
-} from '@/core/offline';
 import { shuffled } from '@/core/queue/reducer';
 import { AlbumGrid } from '@/components/AlbumGrid';
 import { AlbumRow } from '@/components/AlbumRow';
@@ -18,19 +12,24 @@ import { FavouriteCard } from '@/components/FavouriteCard';
 import { OfflineNotice } from '@/components/OfflineNotice';
 import { PlaylistGrid } from '@/components/PlaylistGrid';
 import { PlaylistRow } from '@/components/PlaylistRow';
+import { isSmartPlaylist, smartPlaylistLabel, sortSmartPlaylists } from '@/core/playlist/smart';
 import { Screen } from '@/components/Screen';
-import { SectionHeader } from '@/components/SectionHeader';
+import { SectionHeader } from '@/ui/SectionHeader';
 import { useAlbums, usePlaylists, useServer } from '@/hooks/useLibrary';
-import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
+import { useOfflineAlbums, useOfflinePlaylists } from '@/hooks/useOfflineLibrary';
+import { offlineRepository } from '@/services/offlineRepository';
+import { useEffectiveOffline } from '@/stores/offline';
 import { usePinsStore } from '@/stores/pins';
 import { usePlayerStore } from '@/stores/player';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Artwork } from '@/ui/Artwork';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
 import { IconButton } from '@/ui/IconButton';
 import { ErrorNotice } from '@/ui/ErrorNotice';
 import { ErrorState } from '@/ui/ErrorState';
+import { Pill } from '@/ui/Pill';
 import { Skeleton } from '@/ui/Skeleton';
 import { Text } from '@/ui/Text';
 
@@ -42,17 +41,14 @@ function greeting(): string {
   return 'Good evening';
 }
 
-const EMPTY_ALBUMS: Album[] = [];
-const EMPTY_PLAYLISTS: Playlist[] = [];
-
 function LoadingRows() {
   return (
     <View style={styles.loading}>
-      <Skeleton style={{ width: 220, height: 220, borderRadius: 12 }} />
+      <Skeleton style={{ width: 220, height: 220, borderRadius: radius.artwork }} />
       <View style={styles.loadingText}>
         <Skeleton style={{ width: 260, height: 28 }} />
         <Skeleton style={{ width: 180, height: 18 }} />
-        <Skeleton style={{ width: 140, height: 40, borderRadius: 999 }} />
+        <Skeleton style={{ width: 140, height: 40, borderRadius: radius.pill }} />
       </View>
     </View>
   );
@@ -61,8 +57,12 @@ function LoadingRows() {
 export default function HomeScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const compact = width < 700;
+  // Cover-size windows (Z Flip outer display) need a compact hero so the
+  // first screen shows the album and actions, not just a 300px cover.
+  const short = height < 520;
+  const heroArt = short ? (width < 480 ? 72 : 96) : compact ? 150 : 230;
   const server = useServer();
   const recent = useAlbums('recent', 12, { refetchOnMount: 'always' });
   const newest = useAlbums('newest', 12);
@@ -72,26 +72,17 @@ export default function HomeScreen() {
   const [starting, setStarting] = useState(false);
   const [shuffleError, setShuffleError] = useState<string | null>(null);
   const offline = useEffectiveOffline();
-  // Subscribe to the slices used by the derivations, not the whole index:
-  // cover-only writes (`addCover`) must not re-run the O(N) library scans.
-  const indexTracks = useOfflineStore((state) => state.index.tracks);
-  const indexCollections = useOfflineStore((state) => state.index.collections);
-  const offlineIndex = useMemo<OfflineIndex>(
-    () => ({ version: 1, tracks: indexTracks, collections: indexCollections, covers: {} }),
-    [indexCollections, indexTracks],
-  );
-  // Online, the downloaded lists are never shown, so skip the scan entirely.
-  const offlineAlbumList = useMemo(
-    () => (offline ? offlineAlbums(offlineIndex) : EMPTY_ALBUMS),
-    [offline, offlineIndex],
-  );
-  const offlinePlaylistList = useMemo(
-    () => (offline ? offlinePlaylists(offlineIndex) : EMPTY_PLAYLISTS),
-    [offline, offlineIndex],
-  );
+  // Online, the downloaded lists are never shown, so skip the queries.
+  const offlineAlbumsQuery = useOfflineAlbums(offline);
+  const offlinePlaylistsQuery = useOfflinePlaylists(offline);
+  const offlineAlbumList = offlineAlbumsQuery.data;
+  const offlinePlaylistList = offlinePlaylistsQuery.data;
   const albumsData = offline ? offlineAlbumList : (recent.data ?? []);
   const newestData = offline ? offlineAlbumList : (newest.data ?? []);
-  const playlistData = offline ? offlinePlaylistList : (playlists.data ?? []);
+  const playlistData = useMemo(
+    () => (offline ? offlinePlaylistList : (playlists.data ?? [])),
+    [offline, offlinePlaylistList, playlists.data],
+  );
   const loading = !offline && recent.isLoading;
   const pinnedAlbums = usePinsStore((state) => state.albums);
   const pinnedPlaylists = usePinsStore((state) => state.playlists);
@@ -121,13 +112,17 @@ export default function HomeScreen() {
     async (album: Album) => {
       setStarting(true);
       try {
-        const full = album.songs ? album : await getAlbum(server, album.id);
+        const full = offline
+          ? ((await offlineRepository.getAlbum(album.id)) ?? album)
+          : album.songs
+            ? album
+            : await getAlbum(server, album.id);
         if (full.songs?.length) await playTracks(full.songs);
       } finally {
         setStarting(false);
       }
     },
-    [playTracks, server],
+    [offline, playTracks, server],
   );
 
   const shuffleLibrary = useCallback(async () => {
@@ -135,7 +130,7 @@ export default function HomeScreen() {
     setShuffleError(null);
     try {
       if (offline) {
-        const tracks = downloadedTracks(offlineIndex);
+        const tracks = await offlineRepository.listAllTracks();
         if (!tracks.length) {
           setShuffleError('No downloaded songs to shuffle.');
           return;
@@ -150,9 +145,17 @@ export default function HomeScreen() {
     } finally {
       setStarting(false);
     }
-  }, [offline, offlineIndex, playRandom, playTracks]);
+  }, [offline, playRandom, playTracks]);
 
-  const recentPlaylists: Playlist[] = playlistData.slice(0, 8);
+  const smartPlaylists = useMemo(
+    () => sortSmartPlaylists(playlistData.filter(isSmartPlaylist)),
+    [playlistData],
+  );
+  const regularPlaylists = useMemo(
+    () => playlistData.filter((playlist) => !isSmartPlaylist(playlist)),
+    [playlistData],
+  );
+  const recentPlaylists: Playlist[] = regularPlaylists.slice(0, 8);
   const loadError = !offline && (recent.isError || newest.isError || playlists.isError);
   const retryAll = () => {
     void recent.refetch();
@@ -173,6 +176,15 @@ export default function HomeScreen() {
           >
             <SearchIcon size={16} color={theme.colors.textSecondary} />
           </IconButton>
+          {!server.serverType || server.serverType.toLowerCase() === 'navidrome' ? (
+            <Button
+              label="Stats"
+              size="sm"
+              variant="secondary"
+              icon={<Sparkles size={15} color={theme.colors.text} />}
+              onPress={() => router.push('/(main)/stats')}
+            />
+          ) : null}
           <Button
             label="Shuffle"
             size="sm"
@@ -210,18 +222,19 @@ export default function HomeScreen() {
         <View
           style={[
             styles.hero,
-            compact && styles.heroCompact,
+            compact && !short && styles.heroCompact,
+            short && styles.heroShort,
             {
               backgroundColor: theme.colors.surface,
               borderColor: theme.colors.border,
-              borderRadius: theme.radius.lg,
+              borderRadius: theme.radius.card,
             },
           ]}
         >
           <Artwork
             coverArt={featured.coverArt}
-            size={compact ? 150 : 230}
-            radius={theme.radius.md}
+            size={heroArt}
+            radius={theme.radius.artwork}
           />
           <View style={styles.heroText}>
             <View style={styles.eyebrow}>
@@ -236,7 +249,7 @@ export default function HomeScreen() {
             <Text variant="body" tone="secondary" numberOfLines={1}>
               {featured.artist ?? 'Unknown artist'}
             </Text>
-            <View style={styles.heroActions}>
+            <View style={[styles.heroActions, short && styles.heroActionsShort]}>
               <Button
                 label="Play album"
                 icon={<Play size={16} color="#fff" fill="#fff" />}
@@ -253,10 +266,30 @@ export default function HomeScreen() {
           <LinearGradient
             pointerEvents="none"
             colors={[theme.colors.accentSoft, 'transparent']}
-            style={[StyleSheet.absoluteFill, { borderRadius: theme.radius.lg }]}
+            style={[StyleSheet.absoluteFill, { borderRadius: theme.radius.card }]}
             start={{ x: 1, y: 0 }}
             end={{ x: 0.2, y: 1 }}
           />
+        </View>
+      ) : null}
+
+      {smartPlaylists.length ? (
+        <View style={styles.smart}>
+          <SectionHeader title="Smart" />
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.smartPills}
+            style={styles.smartScroll}
+          >
+            {smartPlaylists.map((playlist) => (
+              <Pill
+                key={playlist.id}
+                label={smartPlaylistLabel(playlist)}
+                onPress={() => router.push(`/(main)/playlist/${playlist.id}` as never)}
+              />
+            ))}
+          </ScrollView>
         </View>
       ) : null}
 
@@ -282,7 +315,7 @@ export default function HomeScreen() {
         {!offline && playlists.isLoading ? (
           <View style={styles.cardSkeletons}>
             {Array.from({ length: 4 }).map((_, index) => (
-              <Skeleton key={index} style={{ width: 158, height: 158, borderRadius: 8 }} />
+              <Skeleton key={index} style={{ width: 158, height: 158, borderRadius: theme.radius.artwork }} />
             ))}
           </View>
         ) : (
@@ -297,13 +330,13 @@ export default function HomeScreen() {
         <SectionHeader
           title={offline ? 'All downloads' : 'Recently added'}
           right={
-            <Button label="Library" size="sm" variant="ghost" onPress={() => router.push('/(main)/library')} />
+            <Button label="See all" size="sm" variant="ghost" onPress={() => router.push('/(main)/library')} />
           }
         />
         {!offline && newest.isLoading ? (
           <View style={styles.cardSkeletons}>
             {Array.from({ length: 8 }).map((_, index) => (
-              <Skeleton key={index} style={{ width: 158, height: 158, borderRadius: 8 }} />
+              <Skeleton key={index} style={{ width: 158, height: 158, borderRadius: theme.radius.artwork }} />
             ))}
           </View>
         ) : newestData.length ? (
@@ -343,6 +376,10 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     alignItems: 'flex-start',
   },
+  heroShort: {
+    gap: 10,
+    padding: 12,
+  },
   heroText: {
     flex: 1,
     gap: 8,
@@ -359,8 +396,23 @@ const styles = StyleSheet.create({
     marginTop: 8,
     flexWrap: 'wrap',
   },
+  heroActionsShort: {
+    gap: 8,
+    marginTop: 2,
+  },
   pinned: {
     gap: 16,
+  },
+  smart: {
+    gap: 12,
+  },
+  smartScroll: {
+    flexGrow: 0,
+  },
+  smartPills: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingRight: 8,
   },
   cardSkeletons: {
     flexDirection: 'row',

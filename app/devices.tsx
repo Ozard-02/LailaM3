@@ -28,6 +28,7 @@ import { useCurrentTrack, usePlayerStore } from '@/stores/player';
 import { useSegueStore } from '@/stores/segue';
 import { useSettingsStore } from '@/stores/settings';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorNotice } from '@/ui/ErrorNotice';
@@ -496,7 +497,7 @@ const styles = StyleSheet.create({
   deviceMark: {
     width: 42,
     height: 42,
-    borderRadius: 12,
+    borderRadius: radius.artwork,
     alignItems: 'center',
     justifyContent: 'center',
   },

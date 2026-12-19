@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Globe,
+  ImagePlus,
   ListPlus,
   Lock,
   MoreHorizontal,
@@ -10,28 +11,39 @@ import {
   Plus,
   Search as SearchIcon,
   Shuffle,
+  Slash,
   Trash2,
   X,
 } from '@/ui/icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { isPlaylistExclusive, withExclusiveComment } from '@/core/exclusions';
 import { canEditPlaylist } from '@/core/playlist/access';
 import { filterSearch } from '@/core/search/text';
 import { useSearchIndex } from '@/hooks/useSearchIndex';
 import { deletePlaylist, updatePlaylist } from '@/core/subsonic/client';
+import { NavidromeError } from '@/core/navidrome/api';
 import { invalidateExclusions } from '@/services/exclusions';
+import {
+  supportsPlaylistCovers,
+  PasswordRequiredError,
+  withSession,
+} from '@/services/navidromeAuth';
+import { uploadCover } from '@/services/coverUpload';
+import { pickCoverImage, prepareCoverUpload } from '@/services/coverPicker';
 import { invalidatePlaylistQueries } from '@/services/query';
 import { BackButton } from '@/components/BackButton';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { DownloadButton } from '@/components/DownloadButton';
+import { PasswordSheet } from '@/components/PasswordSheet';
 import { PlaylistNameSheet } from '@/components/PlaylistNameSheet';
 import { Screen } from '@/components/Screen';
 import { TrackPickerSheet } from '@/components/TrackPickerSheet';
 import { VirtualTrackList } from '@/components/VirtualTrackList';
 import { usePlaylist } from '@/hooks/useLibrary';
+import { useOfflinePlaylist } from '@/hooks/useOfflineLibrary';
 import type { Track } from '@/core/models';
-import { estimateDownloadBytes, offlinePlaylists } from '@/core/offline';
+import { estimateDownloadBytes } from '@/core/offline';
 import { serverKey } from '@/core/queryKeys';
 import { paletteCoverUrl } from '@/theme/palette';
 import { useAuthStore } from '@/stores/auth';
@@ -69,6 +81,7 @@ export default function PlaylistScreen() {
   const padding = width < 600 ? 16 : 28;
   const playlist = usePlaylist(id);
   const server = useAuthStore((state) => state.server);
+  const remember = useAuthStore((state) => state.remember);
   const playTracks = usePlayerStore((state) => state.playTracks);
   const playShuffled = usePlayerStore((state) => state.playShuffled);
   const addToQueue = usePlayerStore((state) => state.addToQueue);
@@ -76,20 +89,17 @@ export default function PlaylistScreen() {
   const removeCollection = useOfflineStore((state) => state.removeCollection);
   const reconcilePlaylist = useOfflineStore((state) => state.reconcilePlaylist);
   const downloadedCollection = useOfflineStore((state) =>
-    Boolean(id && state.index.collections[id]),
+    Boolean(id && state.collections[id]),
   );
   const downloadQuality = useSettingsStore((state) => state.downloadQuality);
   const trashPlaylistIds = useSettingsStore((state) => state.trashPlaylistIds);
   const setTrashPlaylist = useSettingsStore((state) => state.setTrashPlaylist);
   const showToast = useUIStore((state) => state.showToast);
   const offline = useEffectiveOffline();
-  const offlineIndex = useOfflineStore((state) => state.index);
+  const offlinePlaylistQuery = useOfflinePlaylist(offline ? id : undefined);
   const pinned = usePinsStore((state) => state.playlists.some((item) => item.id === id));
   const togglePlaylistPin = usePinsStore((state) => state.togglePlaylist);
-  const offlinePlaylist = useMemo(
-    () => (offline ? offlinePlaylists(offlineIndex).find((item) => item.id === id) : undefined),
-    [offline, offlineIndex, id],
-  );
+  const offlinePlaylist = offlinePlaylistQuery.data ?? undefined;
   const [exclusiveBusy, setExclusiveBusy] = useState(false);
   const [exclusiveError, setExclusiveError] = useState<string | null>(null);
   const [shuffleError, setShuffleError] = useState<string | null>(null);
@@ -106,6 +116,11 @@ export default function PlaylistScreen() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [manageBusy, setManageBusy] = useState(false);
   const [manageError, setManageError] = useState<string | null>(null);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [coverError, setCoverError] = useState<string | null>(null);
+  const [coverPasswordOpen, setCoverPasswordOpen] = useState(false);
+  const [coverPasswordError, setCoverPasswordError] = useState<string | null>(null);
+  const [pendingCover, setPendingCover] = useState<string | null>(null);
 
   // Opening a downloaded playlist reconciles it with the server: new tracks
   // are queued and tracks removed upstream disappear, deleting the file only
@@ -128,10 +143,13 @@ export default function PlaylistScreen() {
   const songs = activePlaylist?.songs ?? EMPTY_TRACKS;
   const songIndex = useSearchIndex(songs, trackValues);
 
-  if (!offline && playlist.isLoading) {
+  if (
+    (!offline && playlist.isLoading) ||
+    (offline && offlinePlaylistQuery.loading && !offlinePlaylist)
+  ) {
     return (
       <Screen>
-        <Skeleton style={{ width: 220, height: 220, borderRadius: 12 }} />
+        <Skeleton style={{ width: 220, height: 220, borderRadius: theme.radius.artwork }} />
         <Skeleton style={{ width: 300, height: 34 }} />
       </Screen>
     );
@@ -177,7 +195,67 @@ export default function PlaylistScreen() {
 
   const username = server?.username;
   const exclusive = username ? isPlaylistExclusive(data, username) : false;
+  const visibleComment = username
+    ? withExclusiveComment(data.comment, username, false)
+    : data.comment;
   const canEdit = canEditPlaylist(data, username, { offline });
+  const coverSupported = Boolean(server && canEdit && supportsPlaylistCovers(server));
+
+  const performCoverAction = async (uri: string, password?: string) => {
+    if (!server || coverBusy) return;
+    setCoverBusy(true);
+    setCoverError(null);
+    setCoverPasswordError(null);
+    try {
+      await withSession(server, { remember, password }, async (token) => {
+        const { refreshedToken } = await uploadCover(server, token, data.id, uri);
+        return { result: undefined, refreshedToken };
+      });
+      setPendingCover(null);
+      setCoverPasswordOpen(false);
+      invalidatePlaylistQueries();
+      await playlist.refetch();
+      showToast({ message: 'Playlist cover updated on the server.', tone: 'success' });
+    } catch (cause) {
+      if (cause instanceof PasswordRequiredError) {
+        setPendingCover(uri);
+        setCoverPasswordOpen(true);
+        return;
+      }
+      const message =
+        cause instanceof Error ? cause.message : 'Could not update the playlist cover.';
+      if (password !== undefined && cause instanceof NavidromeError && cause.status === 401) {
+        setCoverPasswordError(message);
+      } else {
+        setCoverPasswordOpen(false);
+        setCoverError(message);
+      }
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const choosePlaylistCover = async () => {
+    if (!server || coverBusy) return;
+    setCoverError(null);
+    try {
+      const picked = await pickCoverImage();
+      if (!picked) return;
+      const prepared = await prepareCoverUpload(picked);
+      await performCoverAction(prepared);
+    } catch (cause) {
+      setCoverError(
+        cause instanceof Error ? cause.message : 'Could not use this image as the cover.',
+      );
+    }
+  };
+
+  const closeCoverPassword = () => {
+    if (coverBusy) return;
+    setCoverPasswordOpen(false);
+    setCoverPasswordError(null);
+    setPendingCover(null);
+  };
 
   const rename = async (name: string) => {
     if (!server || !canEdit || manageBusy) return;
@@ -237,6 +315,18 @@ export default function PlaylistScreen() {
   };
 
   const moreItems = [
+    ...(coverSupported
+      ? [
+          {
+            label: 'Change playlist cover',
+            icon: <ImagePlus size={18} color={theme.colors.textSecondary} />,
+            onPress: () => {
+              setMoreOpen(false);
+              void choosePlaylistCover();
+            },
+          },
+        ]
+      : []),
     {
       label: 'Rename playlist',
       icon: <Pencil size={18} color={theme.colors.textSecondary} />,
@@ -354,10 +444,21 @@ export default function PlaylistScreen() {
               disabled={exclusiveBusy}
               onPress={() => void toggleExclusive()}
             >
-              <Shuffle
-                size={18}
-                color={exclusive ? theme.colors.accent : theme.colors.text}
-              />
+              <View style={styles.exclusiveIcon}>
+                <Shuffle
+                  size={18}
+                  color={exclusive ? theme.colors.accent : theme.colors.text}
+                />
+                {exclusive ? (
+                  <View
+                    testID="exclusive-slash"
+                    pointerEvents="none"
+                    style={styles.exclusiveSlash}
+                  >
+                    <Slash size={22} color={theme.colors.accent} strokeWidth={2.4} />
+                  </View>
+                ) : null}
+              </View>
             </IconButton>
           ) : null}
           <IconButton
@@ -386,7 +487,7 @@ export default function PlaylistScreen() {
         </View>
       </View>
       <View style={[styles.header, compact && styles.headerCompact]}>
-        <Artwork coverArt={data.coverArt} size={compact ? 180 : 230} radius={theme.radius.md} />
+        <Artwork coverArt={data.coverArt} size={compact ? 180 : 230} radius={theme.radius.artwork} />
         <View style={styles.headerText}>
           <Text variant="label" tone="accent">
             Playlist
@@ -397,9 +498,9 @@ export default function PlaylistScreen() {
             {total ? ` · ${formatDurationLong(total)}` : ''}
             {data.owner ? ` · ${data.owner}` : ''}
           </Text>
-          {data.comment ? (
+          {visibleComment ? (
             <Text variant="caption" tone="tertiary">
-              {data.comment}
+              {visibleComment}
             </Text>
           ) : null}
           {exclusiveError ? <ErrorNotice message={exclusiveError} /> : null}
@@ -407,6 +508,7 @@ export default function PlaylistScreen() {
           {manageError && !deleteOpen ? (
             <ErrorNotice message={manageError} focus={false} />
           ) : null}
+          {coverError ? <ErrorNotice message={coverError} focus={false} /> : null}
           <View style={styles.actions}>
             <Button
               label="Play"
@@ -535,6 +637,16 @@ export default function PlaylistScreen() {
         onAdded={() => void playlist.refetch()}
       />
     ) : null}
+    <PasswordSheet
+      visible={coverPasswordOpen}
+      message="Navidrome needs your password once to upload this playlist cover. It is not saved on this device."
+      busy={coverBusy}
+      error={coverPasswordError}
+      onClose={closeCoverPassword}
+      onSubmit={(password) => {
+        if (pendingCover) void performCoverAction(pendingCover, password);
+      }}
+    />
     </>
   );
 }
@@ -553,6 +665,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+  },
+  exclusiveIcon: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exclusiveSlash: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   header: {
     flexDirection: 'row',

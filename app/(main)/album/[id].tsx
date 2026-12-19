@@ -1,6 +1,16 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ListMusic, ListPlus, ListStart, MoreHorizontal, Pin, Play, Shuffle, Trash2, User, X } from '@/ui/icons';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  ListMusic,
+  ListPlus,
+  ListStart,
+  MoreHorizontal,
+  Pin,
+  Play,
+  Shuffle,
+  Trash2,
+  User,
+} from '@/ui/icons';
+import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { AddToPlaylistSheet } from '@/components/AddToPlaylistSheet';
 import { BackButton } from '@/components/BackButton';
@@ -8,9 +18,10 @@ import { DownloadButton } from '@/components/DownloadButton';
 import { Screen } from '@/components/Screen';
 import { VirtualTrackList } from '@/components/VirtualTrackList';
 import { useAlbum } from '@/hooks/useLibrary';
+import { useOfflineAlbum } from '@/hooks/useOfflineLibrary';
 import { useTrashAlbumAction } from '@/hooks/useTrashAction';
 import type { Track } from '@/core/models';
-import { estimateDownloadBytes, offlineAlbums } from '@/core/offline';
+import { estimateDownloadBytes } from '@/core/offline';
 import { paletteCoverUrl } from '@/theme/palette';
 import { useAuthStore } from '@/stores/auth';
 import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
@@ -46,35 +57,33 @@ export default function AlbumScreen() {
   const downloadAlbum = useOfflineStore((state) => state.downloadAlbum);
   const downloadQuality = useSettingsStore((state) => state.downloadQuality);
   const offline = useEffectiveOffline();
-  const offlineIndex = useOfflineStore((state) => state.index);
+  const offlineAlbumQuery = useOfflineAlbum(offline ? id : undefined);
   const pinned = usePinsStore((state) => state.albums.some((item) => item.id === id));
   const toggleAlbumPin = usePinsStore((state) => state.toggleAlbum);
-  const offlineAlbum = useMemo(
-    () => (offline ? offlineAlbums(offlineIndex).find((item) => item.id === id) : undefined),
-    [offline, offlineIndex, id],
-  );
+  const offlineAlbum = offlineAlbumQuery.data ?? undefined;
   const [moreOpen, setMoreOpen] = useState(false);
-  const trashAlbum = useTrashAlbumAction();
   const [shuffleError, setShuffleError] = useState<string | null>(null);
+  const trashAlbum = useTrashAlbumAction();
   const [playlistTracks, setPlaylistTracks] = useState<Track[] | null>(null);
-
   const activeAlbum = offline ? offlineAlbum : album.data;
+  const paletteUrl =
+    activeAlbum?.coverArt && server
+      ? paletteCoverUrl(server, activeAlbum.coverArt)
+      : undefined;
   useEffect(() => {
-    if (activeAlbum?.coverArt && server) {
-      setArtworkFromUrl(paletteCoverUrl(server, activeAlbum.coverArt));
-    }
+    if (paletteUrl) setArtworkFromUrl(paletteUrl);
     return () => resetArtwork();
-  }, [activeAlbum?.coverArt, server, setArtworkFromUrl, resetArtwork]);
+  }, [paletteUrl, resetArtwork, setArtworkFromUrl]);
 
-  if (!offline && album.isLoading) {
+  if ((!offline && album.isLoading) || (offline && offlineAlbumQuery.loading && !offlineAlbum)) {
     return (
       <Screen>
         <View style={[styles.header, compact && styles.headerCompact]}>
-          <Skeleton style={{ width: 220, height: 220, borderRadius: 12 }} />
+          <Skeleton style={{ width: 220, height: 220, borderRadius: theme.radius.artwork }} />
           <View style={styles.headerText}>
             <Skeleton style={{ width: 280, height: 34 }} />
             <Skeleton style={{ width: 180, height: 20 }} />
-            <Skeleton style={{ width: 140, height: 44, borderRadius: 999 }} />
+            <Skeleton style={{ width: 140, height: 44, borderRadius: theme.radius.pill }} />
           </View>
         </View>
       </Screen>
@@ -176,11 +185,6 @@ export default function AlbumScreen() {
         void trashAlbum(data);
       },
     },
-    {
-      label: 'Close',
-      icon: <X size={18} color={theme.colors.textSecondary} />,
-      onPress: () => setMoreOpen(false),
-    },
   ];
 
   const header = (
@@ -197,7 +201,11 @@ export default function AlbumScreen() {
         </IconButton>
       </View>
       <View style={[styles.header, compact && styles.headerCompact, !compact && styles.headerWide]}>
-        <Artwork coverArt={data.coverArt} size={compact ? 180 : 230} radius={theme.radius.md} />
+        <Artwork
+          coverArt={data.coverArt}
+          size={compact ? 180 : 230}
+          radius={theme.radius.artwork}
+        />
         <View style={styles.headerText}>
           <Text variant="label" tone="accent">
             Album

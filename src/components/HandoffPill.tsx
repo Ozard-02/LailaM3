@@ -1,7 +1,7 @@
 import { usePathname } from 'expo-router';
 import { Play } from '@/ui/icons';
 import { useCallback, useEffect, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   runOnJS,
@@ -15,6 +15,8 @@ import { useBottomChromeInset } from '@/hooks/useBottomChromeInset';
 import { usePlayerStore } from '@/stores/player';
 import { useSegueStore } from '@/stores/segue';
 import { useUIStore } from '@/stores/ui';
+import { chromeRadii, radius } from '@/theme/tokens';
+import { useSettingsStore } from '@/stores/settings';
 import { useTheme } from '@/theme/ThemeProvider';
 import { PressableScale } from '@/ui/PressableScale';
 import { Text } from '@/ui/Text';
@@ -34,6 +36,7 @@ type Phase = 'in' | 'out' | 'hidden';
 export function HandoffPill() {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const chromeInset = useBottomChromeInset();
   const status = useSegueStore((state) => state.status);
   const lastPlayback = useSegueStore((state) => state.lastPlayback);
@@ -49,7 +52,9 @@ export function HandoffPill() {
   const track = candidate?.state.queue?.[candidate.state.index ?? 0];
   const modalOpen = MODAL_ROUTES.has(pathname) || playerOpen;
 
-  if (!candidate || !track || modalOpen) return null;
+  // On a cover-sized window the pill would cover the hero and primary actions;
+  // Continue here stays available from Devices.
+  if (!candidate || !track || modalOpen || height < 480) return null;
   return (
     <HandoffPillContent
       key={`${candidate.deviceId}:${track.id}`}
@@ -70,6 +75,7 @@ function HandoffPillContent({
   bottom: number;
 }) {
   const theme = useTheme();
+  const chromeRadius = useSettingsStore((state) => state.chromeRadius);
   const transferHere = useSegueStore((state) => state.transferHere);
   const [phase, setPhase] = useState<Phase>('in');
   const progress = useSharedValue(0);
@@ -157,7 +163,7 @@ function HandoffPillContent({
           {
             backgroundColor: theme.colors.elevated,
             borderColor: theme.colors.borderStrong,
-            borderRadius: theme.radius.pill,
+            borderRadius: chromeRadii[chromeRadius],
           },
         ]}
       >
@@ -205,7 +211,7 @@ const styles = StyleSheet.create({
   play: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },

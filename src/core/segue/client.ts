@@ -10,6 +10,8 @@ import type {
   SegueLastPlayback,
   SegueMessage,
   SeguePlayerState,
+  SegueStatsPage,
+  SegueStatsQuery,
 } from './types';
 
 export interface SegueClientHandlers {
@@ -22,6 +24,19 @@ export interface SegueClientHandlers {
   onResult?: (id: string, ok: boolean, error?: string) => void;
   onError?: (error: string) => void;
   onClose?: (code: number, reason: string) => void;
+}
+
+interface PendingStats {
+  resolve: (page: SegueStatsPage) => void;
+  reject: (error: Error) => void;
+  cleanup: () => void;
+}
+
+function statsID(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return `stats-${crypto.randomUUID()}`;
+  }
+  return `stats-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 function segueAuth(server: ServerConfig): SegueAuth {
@@ -43,6 +58,7 @@ export class SegueClient {
   private handlers: SegueClientHandlers;
   private closedByUs = false;
   private clockOffset = 0;
+  private statsPending = new Map<string, PendingStats>();
   lastWelcomeAt = 0;
   user = '';
 
@@ -137,6 +153,7 @@ export class SegueClient {
 
       socket.onclose = (event) => {
         this.socket = null;
+        this.rejectPendingStats(new Error('Segue connection closed'));
         if (this.closedByUs) {
           // Deliberate reconnect/disconnect: the store owns the new connection.
           if (!settled) {
@@ -186,6 +203,18 @@ export class SegueClient {
       case 'result':
         this.handlers.onResult?.(message.re, message.ok, message.error);
         return;
+      case 'statsResult': {
+        const pending = this.statsPending.get(message.re);
+        if (!pending) return;
+        this.statsPending.delete(message.re);
+        pending.cleanup();
+        if (message.ok) {
+          pending.resolve({ sessions: message.sessions ?? [], next: message.next });
+        } else {
+          pending.reject(new Error(message.error || 'Segue stats request failed'));
+        }
+        return;
+      }
       case 'error':
         this.handlers.onError?.(message.error);
         return;
@@ -200,6 +229,79 @@ export class SegueClient {
       throw new Error('Segue is not connected');
     }
     this.socket.send(JSON.stringify(message));
+  }
+
+  /**
+   * Ask the hub for one page of precise sessions. The request is authenticated
+   * by the existing WebSocket session, so no second credential is involved.
+   */
+  queryStats(
+    query: SegueStatsQuery,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<SegueStatsPage> {
+    if (!this.connected) {
+      return Promise.reject(new Error('Segue is not connected'));
+    }
+
+    const id = statsID();
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort = () => undefined;
+
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+
+      const settle = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        fn();
+      };
+
+      onAbort = () => {
+        this.statsPending.delete(id);
+        settle(() => reject(new Error('Segue stats request aborted')));
+      };
+
+      if (options.signal?.aborted) {
+        onAbort();
+        return;
+      }
+
+      timer = setTimeout(() => {
+        if (settled) return;
+        this.statsPending.delete(id);
+        settle(() => reject(new Error('Segue stats request timed out')));
+      }, options.timeoutMs ?? 15_000);
+
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      this.statsPending.set(id, {
+        resolve: (page) => settle(() => resolve(page)),
+        reject: (error) => settle(() => reject(error)),
+        cleanup,
+      });
+
+      try {
+        this.send({ type: 'stats', id, ...query });
+      } catch (error) {
+        this.statsPending.delete(id);
+        settle(() =>
+          reject(error instanceof Error ? error : new Error('Segue stats request failed')),
+        );
+      }
+    });
+  }
+
+  private rejectPendingStats(error: Error): void {
+    for (const pending of this.statsPending.values()) {
+      pending.cleanup();
+      pending.reject(error);
+    }
+    this.statsPending.clear();
   }
 
   reportState(state: SeguePlayerState): void {
@@ -230,6 +332,7 @@ export class SegueClient {
 
   close(): void {
     this.closedByUs = true;
+    this.rejectPendingStats(new Error('Segue connection closed'));
     this.socket?.close();
     this.socket = null;
   }

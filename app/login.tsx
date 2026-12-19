@@ -30,8 +30,11 @@ export default function LoginScreen() {
   const adding = add === '1';
   const reconnect = reconnectParam === '1';
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const wide = width >= 900;
+  // Cover-size windows leave no room for the full marketing hero above the
+  // first field; collapse it so the Connect form is reachable right away.
+  const short = height < 560;
   const connect = useAuthStore((state) => state.connect);
   const connecting = useAuthStore((state) => state.connecting);
   const authError = useAuthStore((state) => state.error);
@@ -116,43 +119,51 @@ export default function LoginScreen() {
         <ScrollView
           contentContainerStyle={[
             styles.scroll,
-            { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 32 },
+            {
+              paddingTop: insets.top + (short ? 12 : 32),
+              paddingBottom: insets.bottom + 32,
+            },
           ]}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={[styles.grid, wide && styles.gridWide]}>
-            <View style={[styles.hero, wide && styles.heroWide]}>
+          <View style={[styles.grid, wide && styles.gridWide, short && !wide && styles.gridShort]}>
+            <View style={[styles.hero, wide && styles.heroWide, short && styles.heroShort]}>
               <View
                 style={[
                   styles.logo,
-                  { backgroundColor: theme.colors.accent, borderRadius: theme.radius.xl },
+                  short && styles.logoShort,
+                  { backgroundColor: theme.colors.accent, borderRadius: theme.radius.sheet },
                 ]}
               >
-                <Music2 size={34} color="#fff" strokeWidth={2.4} />
+                <Music2 size={short ? 24 : 34} color="#fff" strokeWidth={2.4} />
               </View>
-              <Text variant="display" style={styles.title}>
+              <Text variant="display" style={[styles.title, short && styles.titleShort]}>
                 Laila
               </Text>
-              <Text variant="body" tone="secondary" style={styles.subtitle}>
-                Your library, everywhere. A calm, fast client for your Navidrome or
-                OpenSubsonic server.
-              </Text>
-              <View style={styles.bullets}>
-                {['Original quality', 'Adaptive layout', 'Segue-ready'].map((item) => (
-                  <View key={item} style={styles.bullet}>
-                    <View style={[styles.dot, { backgroundColor: theme.colors.accent }]} />
-                    <Text variant="callout" tone="secondary">
-                      {item}
-                    </Text>
+              {short ? null : (
+                <>
+                  <Text variant="body" tone="secondary" style={styles.subtitle}>
+                    Your library, everywhere. A calm, fast client for your Navidrome or
+                    OpenSubsonic server.
+                  </Text>
+                  <View style={styles.bullets}>
+                    {['Original quality', 'Adaptive layout', 'Segue-ready'].map((item) => (
+                      <View key={item} style={styles.bullet}>
+                        <View style={[styles.dot, { backgroundColor: theme.colors.accent }]} />
+                        <Text variant="callout" tone="secondary">
+                          {item}
+                        </Text>
+                      </View>
+                    ))}
                   </View>
-                ))}
-              </View>
+                </>
+              )}
             </View>
 
             <Surface
               variant="raised"
               bordered
-              radius={theme.radius.lg}
+              radius={theme.radius.card}
               style={[styles.card, wide && styles.cardWide]}
             >
               <Text variant="title">{adding ? 'Add server' : reconnect ? 'Unlock server' : 'Connect'}</Text>
@@ -333,6 +344,14 @@ export default function LoginScreen() {
                 icon={<ArrowRight size={18} color="#fff" />}
                 style={styles.connect}
               />
+              {!reconnect && !adding ? (
+                <Button
+                  label="Use the same account on multiple servers"
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => router.push('/multi-login')}
+                />
+              ) : null}
             </Surface>
           </View>
         </ScrollView>
@@ -360,8 +379,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 64,
   },
+  gridShort: {
+    gap: 16,
+  },
   hero: {
     gap: 14,
+  },
+  heroShort: {
+    gap: 8,
   },
   heroWide: {
     flex: 1,
@@ -372,8 +397,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  logoShort: {
+    width: 44,
+    height: 44,
+  },
   title: {
     marginTop: 8,
+  },
+  titleShort: {
+    marginTop: 0,
   },
   subtitle: {
     maxWidth: 440,

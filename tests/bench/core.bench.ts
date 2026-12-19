@@ -11,7 +11,6 @@ import { mapAlbum, mapPlaylist, mapTrack } from '@/core/subsonic/client';
 import { buildSearchIndex, filterSearch } from '@/core/search/text';
 import {
   addDownloadedTrack,
-  collectionDownloaded,
   downloadedTracks,
   emptyOfflineIndex,
   offlineAlbums,
@@ -156,14 +155,6 @@ describe('core performance', () => {
     record('offlineAlbums 20k', ms(() => offlineAlbums(index)), 40);
     record('offlineArtists 20k', ms(() => offlineArtists(index)), 40);
     record('offlinePlaylists 20k', ms(() => offlinePlaylists(index)), 40);
-    record(
-      'collectionDownloaded 100 ids ×100',
-      ms(() => {
-        const ids = index.collections['al-0']!.trackIds;
-        for (let i = 0; i < 100; i += 1) collectionDownloaded(index, ids);
-      }),
-      10,
-    );
   });
 
   it('hydrates from sidecar manifests', () => {

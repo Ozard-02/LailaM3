@@ -30,9 +30,14 @@ interface Flusher {
 
 const flushers = new Set<Flusher>();
 
-/** Flush every coalesced store; used when the app leaves the foreground. */
+/** Flush every coalesced or database-backed store. */
 export async function flushPersistedState(): Promise<void> {
   await Promise.all([...flushers].map((storage) => storage.flush()));
+}
+
+/** Register a storage with the app-background flush pass. */
+export function registerFlusher(storage: Flusher): void {
+  flushers.add(storage);
 }
 
 function parse<T>(text: string | null): StorageValue<T> | null {

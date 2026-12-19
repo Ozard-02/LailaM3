@@ -7,7 +7,9 @@ import {
   type KeyDownEvent,
   type LayoutChangeEvent,
 } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useSmoothRatio } from '@/hooks/useSmoothRatio';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatTime } from '@/utils/format';
 import { Text } from './Text';
@@ -21,11 +23,82 @@ export interface ProgressBarProps {
   label?: string;
   /** Format the scrub tooltip. Defaults to `m:ss` for playback. */
   formatValue?: (value: number) => string;
+  /** Interpolate changes on the UI thread. Playback only. */
+  smooth?: boolean;
+  /** Changes on seek/track change; the smooth bar snaps instead of sliding. */
+  smoothKey?: string;
+  /** Pauses interpolation while not playing. */
+  smoothPlaying?: boolean;
 }
 
 const PILL_WIDTH = 58;
 const PILL_HEIGHT = 26;
 const HIDE_DELAY = 700;
+
+function SmoothTrackFill({
+  ratio,
+  max,
+  width,
+  height,
+  showThumb,
+  color,
+  opacity,
+  resetKey,
+  playing,
+}: {
+  ratio: number;
+  max: number;
+  width: number;
+  height: number;
+  showThumb: boolean;
+  color: string;
+  opacity: number;
+  resetKey: string;
+  playing: boolean;
+}) {
+  const progress = useSmoothRatio({ ratio, max, resetKey, playing });
+
+  const fillStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(0, Math.min(1, progress.value)) }],
+  }));
+  const thumbStyle = useAnimatedStyle(
+    () => ({
+      transform: [{ translateX: Math.max(0, Math.min(1, progress.value)) * width }],
+    }),
+    [width],
+  );
+
+  return (
+    <>
+      <Animated.View
+        style={[
+          styles.fill,
+          {
+            width: '100%',
+            height,
+            borderRadius: height / 2,
+            backgroundColor: color,
+            transformOrigin: 'left',
+          },
+          fillStyle,
+        ]}
+      />
+      {showThumb ? (
+        <Animated.View
+          style={[
+            styles.thumb,
+            {
+              left: 0,
+              backgroundColor: color,
+              opacity,
+            },
+            thumbStyle,
+          ]}
+        />
+      ) : null}
+    </>
+  );
+}
 
 export function ProgressBar({
   value,
@@ -35,6 +108,9 @@ export function ProgressBar({
   showThumb = false,
   label,
   formatValue,
+  smooth = false,
+  smoothKey = '',
+  smoothPlaying = true,
 }: ProgressBarProps) {
   const theme = useTheme();
   const [width, setWidth] = useState(0);
@@ -155,6 +231,8 @@ export function ProgressBar({
     width > 0
       ? Math.max(0, Math.min(width - PILL_WIDTH, displayRatio * width - PILL_WIDTH / 2))
       : 0;
+  const hitHeight = Math.max(height + 12, 20);
+  const touchExpand = Math.max(0, Math.ceil((44 - hitHeight) / 2));
 
   const bar = (
     <Pressable
@@ -168,6 +246,9 @@ export function ProgressBar({
       aria-valuemin={0}
       aria-valuemax={Math.round(max)}
       aria-valuenow={Math.round(scrub !== null ? scrub * max : value)}
+      hitSlop={
+        onSeek ? { top: touchExpand, bottom: touchExpand, left: 0, right: 0 } : undefined
+      }
       onLayout={onLayout}
       onPress={(event) => {
         if (!onSeek || width <= 0) return;
@@ -180,7 +261,7 @@ export function ProgressBar({
       onAccessibilityAction={onSeek ? onAccessibilityAction : undefined}
       onHoverIn={() => setHover(true)}
       onHoverOut={() => setHover(false)}
-      style={[styles.hit, { height: Math.max(height + 12, 20) }]}
+      style={[styles.hit, { height: hitHeight }]}
     >
       {scrub !== null && width > 0 ? (
         <View
@@ -192,7 +273,7 @@ export function ProgressBar({
               left: pillLeft,
               backgroundColor: theme.colors.elevated,
               borderColor: theme.colors.border,
-              borderRadius: theme.radius.sm,
+              borderRadius: theme.radius.card,
             },
           ]}
         >
@@ -208,29 +289,45 @@ export function ProgressBar({
           { height, borderRadius: height / 2, backgroundColor: theme.colors.accentSoft },
         ]}
       >
-        <View
-          style={[
-            styles.fill,
-            {
-              width: `${displayRatio * 100}%`,
-              height,
-              borderRadius: height / 2,
-              backgroundColor: theme.colors.accent,
-            },
-          ]}
-        />
-        {showThumb || scrub !== null ? (
-          <View
-            style={[
-              styles.thumb,
-              {
-                left: `${displayRatio * 100}%`,
-                backgroundColor: theme.colors.accent,
-                opacity: hover || scrub !== null ? 1 : 0.9,
-              },
-            ]}
+        {smooth && !theme.reduceMotion && scrub === null ? (
+          <SmoothTrackFill
+            ratio={ratio}
+            max={max}
+            width={width}
+            height={height}
+            showThumb={showThumb}
+            color={theme.colors.accent}
+            opacity={hover ? 1 : 0.9}
+            resetKey={smoothKey}
+            playing={smoothPlaying}
           />
-        ) : null}
+        ) : (
+          <>
+            <View
+              style={[
+                styles.fill,
+                {
+                  width: `${displayRatio * 100}%`,
+                  height,
+                  borderRadius: height / 2,
+                  backgroundColor: theme.colors.accent,
+                },
+              ]}
+            />
+            {showThumb || scrub !== null ? (
+              <View
+                style={[
+                  styles.thumb,
+                  {
+                    left: `${displayRatio * 100}%`,
+                    backgroundColor: theme.colors.accent,
+                    opacity: hover || scrub !== null ? 1 : 0.9,
+                  },
+                ]}
+              />
+            ) : null}
+          </>
+        )}
       </View>
     </Pressable>
   );

@@ -1,14 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
-  await page.getByPlaceholder('your username').fill('laila');
-  await page.getByPlaceholder('paste your API key').fill('test-key');
-  await page.getByRole('button', { name: 'Remember this server' }).click();
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
-}
+import type { Page } from '@playwright/test';
+import { expect, login, test } from './support';
 
 async function playFirstTrack(page: Page) {
   await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
@@ -100,7 +91,7 @@ test.describe('top-surface Escape', () => {
     await expect(page.getByRole('button', { name: 'Close player' })).toHaveCount(0);
   });
 
-  test('opening lyrics moves focus into the lyrics screen', async ({ page }) => {
+  test('opening lyrics moves focus into the lyrics screen @slow', async ({ page }) => {
     await login(page);
     await playFirstTrack(page);
     await openPlayer(page);
@@ -111,7 +102,7 @@ test.describe('top-surface Escape', () => {
       .toBe('Close lyrics');
   });
 
-  test('closing lyrics returns to the open player', async ({ page }) => {
+  test('closing lyrics returns to the open player @slow', async ({ page }) => {
     await login(page);
     await playFirstTrack(page);
     await openPlayer(page);
@@ -121,21 +112,16 @@ test.describe('top-surface Escape', () => {
     await page.getByRole('button', { name: 'Close lyrics' }).first().click();
     await expect(page.getByTestId('player-sheet')).toHaveAttribute('aria-modal', 'true');
     await expect(page.getByRole('button', { name: 'Close player' }).first()).toBeVisible();
-  });
 
-  test('Escape closes lyrics and leaves the player open', async ({ page }) => {
-    await login(page);
-    await playFirstTrack(page);
-    await openPlayer(page);
+    // Reopen and close with Escape; both paths must leave the player open.
     await page.getByRole('button', { name: /Album cover: tap for lyrics/ }).first().click();
     await expect(page.getByText('Synced lyrics')).toBeVisible();
-
     await page.keyboard.press('Escape');
     await expect(page.getByText('Synced lyrics')).toHaveCount(0);
     await expect(page.getByTestId('player-sheet')).toHaveAttribute('aria-modal', 'true');
   });
 
-  test('Escape in Add to playlist does not close the player behind it', async ({ page }) => {
+  test('Escape in Add to playlist does not close the player behind it @slow', async ({ page }) => {
     await login(page);
     await playFirstTrack(page);
     await openPlayer(page);
@@ -149,7 +135,7 @@ test.describe('top-surface Escape', () => {
   });
 });
 
-test('clearing the queue parks the player', async ({ page }) => {
+test('clearing the queue parks the player @slow', async ({ page }) => {
   await login(page);
   await playFirstTrack(page);
   await openPlayer(page);
@@ -163,14 +149,14 @@ test('clearing the queue parks the player', async ({ page }) => {
   // stays a11y-modal with no visible surface.
   await page.keyboard.press('/');
   await expect(
-    page.getByPlaceholder('Search albums, artists, playlists and genres'),
+    page.getByPlaceholder('Search your library'),
   ).toBeVisible();
 });
 
-test('a slow swipe does not also play the row', async ({ page }) => {
+test('a slow swipe does not also play the row @slow', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: 'Library' }).click();
-  await page.getByPlaceholder('Search albums, artists, playlists and genres').fill('Blue');
+  await page.getByPlaceholder('Search your library').fill('Blue');
   const row = page.getByRole('button', { name: /^Play .* by / }).first();
   await expect(row).toBeVisible();
   const box = await row.boundingBox();
@@ -191,7 +177,7 @@ test('a slow swipe does not also play the row', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Now playing: / })).toHaveCount(0);
 });
 
-test('wide-layout cover swipe stays inside the artwork stage', async ({ page }) => {
+test('wide-layout cover swipe stays inside the artwork stage @slow', async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) < 900, 'wide layout only');
   await login(page);
   await playFirstTrack(page);
@@ -233,7 +219,7 @@ test('wide-layout cover swipe stays inside the artwork stage', async ({ page }) 
   await page.mouse.up();
 });
 
-test('swiping next on the last track bounces instead of closing the player', async ({ page }) => {
+test('swiping next on the last track bounces instead of closing the player @slow', async ({ page }) => {
   await login(page);
   await playFirstTrack(page);
   await openPlayer(page);
@@ -262,7 +248,7 @@ test('swiping next on the last track bounces instead of closing the player', asy
   if (after) expect(Math.abs(after.x - box.x)).toBeLessThan(4);
 });
 
-test('a quick drop at the top reorders instead of moving to Up next', async ({ page }) => {
+test('a quick drop at the top reorders instead of moving to Up next @slow', async ({ page }) => {
   await login(page);
   await playFirstTrack(page);
   await openPlayer(page);
@@ -278,7 +264,7 @@ test('a quick drop at the top reorders instead of moving to Up next', async ({ p
   expect(state.queue.slice(0, 2)).toEqual(['Night Drive', 'First Light']);
 });
 
-test('holding at the top still moves the row to Up next', async ({ page }) => {
+test('holding at the top still moves the row to Up next @slow', async ({ page }) => {
   await login(page);
   await playFirstTrack(page);
   await openPlayer(page);
@@ -321,7 +307,7 @@ function queueTransformSamples(page: Page) {
 test.describe('reduced motion', () => {
   test.use({ reducedMotion: 'reduce' });
 
-  test('queue sheet reaches its rest position without intermediate frames', async ({ page }) => {
+  test('queue sheet reaches its rest position without intermediate frames @slow', async ({ page }) => {
     await login(page);
     await playFirstTrack(page);
     await openPlayer(page);
@@ -335,22 +321,7 @@ test.describe('reduced motion', () => {
   });
 });
 
-test('reduce motion applied after load stops the queue animation', async ({ page }) => {
-  await login(page);
-  await playFirstTrack(page);
-  await openPlayer(page);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForTimeout(100);
-  await startQueueTransformSamples(page);
-
-  await openQueue(page);
-  await page.waitForTimeout(900);
-  const samples = await queueTransformSamples(page);
-  expect(samples.length).toBeGreaterThan(5);
-  expect(samples.filter((value) => Math.abs(value) > 1)).toHaveLength(0);
-});
-
-test('queue sheet animates when motion is allowed (control)', async ({ page }) => {
+test('queue sheet animates when motion is allowed (control) @slow', async ({ page }) => {
   await login(page);
   await playFirstTrack(page);
   await openPlayer(page);

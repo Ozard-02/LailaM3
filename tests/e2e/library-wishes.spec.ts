@@ -1,17 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
-
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
-  await page.getByPlaceholder('your username').fill('laila');
-  await page.getByPlaceholder('paste your API key').fill('test-key');
-  await page.getByRole('button', { name: 'Remember this server' }).click();
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
-}
+import type { Page } from '@playwright/test';
+import { expect, login, openSettings, test } from './support';
 
 async function setTrashPlaylist(page: Page) {
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await openSettings(page, 'Gestures');
   await page.getByRole('button', { name: 'Trash playlist', exact: true }).click();
   await page.getByRole('button', { name: /Evening/ }).click();
   await expect(
@@ -22,11 +13,11 @@ async function setTrashPlaylist(page: Page) {
 }
 
 async function disableRadio(page: Page) {
-  await page.getByRole('button', { name: 'Settings' }).click();
-  const radio = page.getByRole('button', { name: 'Continue with radio' });
-  await expect(radio).toContainText('On');
+  await openSettings(page, 'Playback');
+  const radio = page.getByRole('switch', { name: 'Continue with radio' });
+  await expect(radio).toHaveAttribute('aria-checked', 'true');
   await radio.click();
-  await expect(radio).toContainText('Off');
+  await expect(radio).toHaveAttribute('aria-checked', 'false');
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
 }

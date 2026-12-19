@@ -4,21 +4,18 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { AlbumGrid } from '@/components/AlbumGrid';
 import { BackButton } from '@/components/BackButton';
 import { DownloadButton } from '@/components/DownloadButton';
-import { SectionHeader } from '@/components/SectionHeader';
+import { SectionHeader } from '@/ui/SectionHeader';
 import { VirtualTrackList } from '@/components/VirtualTrackList';
-import {
-  downloadedTracks,
-  estimateDownloadBytes,
-  FAVOURITES_COLLECTION,
-  offlineAlbums,
-} from '@/core/offline';
+import { albumsFromTracks, estimateDownloadBytes, FAVOURITES_COLLECTION } from '@/core/offline';
 import { useStarred } from '@/hooks/useLibrary';
+import { useOfflineStarredTracks } from '@/hooks/useOfflineLibrary';
 import type { Album, Track } from '@/core/models';
 import { usePinsStore } from '@/stores/pins';
 import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore } from '@/stores/settings';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorNotice } from '@/ui/ErrorNotice';
 import { ErrorState } from '@/ui/ErrorState';
@@ -38,19 +35,6 @@ export default function FavouritesScreen() {
   const pinned = usePinsStore((state) => state.favourites);
   const toggleFavourites = usePinsStore((state) => state.toggleFavourites);
   const offline = useEffectiveOffline();
-  // Subscribe to the slices, not the whole index: cover-only writes must not
-  // trigger the downloads scan. The scan itself only runs while offline.
-  const indexTracks = useOfflineStore((state) => state.index.tracks);
-  const indexCollections = useOfflineStore((state) => state.index.collections);
-  const localIndex = useMemo(
-    () => ({
-      version: 1 as const,
-      tracks: indexTracks,
-      collections: indexCollections,
-      covers: {},
-    }),
-    [indexCollections, indexTracks],
-  );
   const playTracks = usePlayerStore((state) => state.playTracks);
   const downloadTracks = useOfflineStore((state) => state.downloadTracks);
   const downloadQuality = useSettingsStore((state) => state.downloadQuality);
@@ -61,21 +45,11 @@ export default function FavouritesScreen() {
   const hasServerData = Boolean(starred.data);
   const useLocalFallback = offline || !hasServerData;
 
-  const localSongs = useMemo(
-    () =>
-      useLocalFallback
-        ? downloadedTracks(localIndex).filter((track) => track.starred)
-        : EMPTY_TRACKS,
-    [localIndex, useLocalFallback],
-  );
+  const localSongsQuery = useOfflineStarredTracks(useLocalFallback);
+  const localSongs = useLocalFallback ? localSongsQuery.data : EMPTY_TRACKS;
   const localAlbums = useMemo(
-    () =>
-      useLocalFallback
-        ? offlineAlbums(localIndex).filter((album) =>
-            (album.songs ?? []).some((track) => track.starred),
-          )
-        : EMPTY_ALBUMS,
-    [localIndex, useLocalFallback],
+    () => (useLocalFallback ? albumsFromTracks(localSongs) : EMPTY_ALBUMS),
+    [localSongs, useLocalFallback],
   );
 
   const songs = useLocalFallback ? localSongs : (starred.data?.songs ?? EMPTY_TRACKS);
@@ -201,7 +175,7 @@ const styles = StyleSheet.create({
   loadingRow: {
     width: '100%',
     height: 56,
-    borderRadius: 10,
+    borderRadius: radius.card,
   },
   section: {
     gap: 4,

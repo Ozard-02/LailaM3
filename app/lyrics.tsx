@@ -71,7 +71,7 @@ export default function LyricsScreen() {
         testID="lyrics-artwork"
         style={[
           styles.landscapeCoverStage,
-          { width: artSize, height: artSize, borderRadius: theme.radius.md },
+          { width: artSize, height: artSize, borderRadius: theme.radius.artwork },
         ]}
       >
         <GestureDetector gesture={coverGesture}>
@@ -79,7 +79,7 @@ export default function LyricsScreen() {
             <Artwork
               coverArt={track.coverArt}
               size={artSize}
-              radius={theme.radius.md}
+              radius={theme.radius.artwork}
             />
           </Animated.View>
         </GestureDetector>
@@ -148,7 +148,7 @@ export default function LyricsScreen() {
             onPress={() => router.back()}
             haptic={false}
           >
-            <Artwork coverArt={track.coverArt} size={42} radius={8} />
+            <Artwork coverArt={track.coverArt} size={42} radius={theme.radius.artwork} />
           </PressableScale>
         ) : (
           <View style={{ width: 42 }} />

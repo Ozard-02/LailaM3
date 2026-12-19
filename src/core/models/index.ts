@@ -9,6 +9,10 @@ export interface ServerConfig {
   network?: string;
   username: string;
   authMode: AuthMode;
+  /** Server type reported by the Subsonic ping, e.g. "navidrome". */
+  serverType?: string;
+  /** Server version reported by the ping, e.g. "0.58.0". */
+  serverVersion?: string;
   apiKey?: string;
   /** Kept in memory only; never persisted. */
   password?: string;

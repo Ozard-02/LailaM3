@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, usePathname, useRouter } from 'expo-router';
 import {
   Cast,
   ChevronDown,
@@ -44,7 +44,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useUIStore } from '@/stores/ui';
 import { paletteCoverUrl } from '@/theme/palette';
 import { useTheme } from '@/theme/ThemeProvider';
-import { motion } from '@/theme/tokens';
+import { motion, radius } from '@/theme/tokens';
 import { AddToPlaylistSheet } from '@/components/AddToPlaylistSheet';
 import { MarqueeText } from '@/components/MarqueeText';
 import { PlaybackProgress } from '@/components/PlaybackProgress';
@@ -97,10 +97,20 @@ export const PlayerScreen = memo(function PlayerScreen({
   const reduceMotion = theme.reduceMotion;
   const performanceMode = theme.performanceMode;
   const router = useRouter();
+  const pathname = usePathname();
+  const overlayRoute =
+    pathname === '/devices' || pathname === '/lyrics' || pathname === '/queue';
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const wide = width >= 900;
-  const split = wide || (width > height && width >= 620);
+  const landscape = width > height;
+  const split = wide || (landscape && width >= 500);
+  // Near-square / very short windows (Z Flip cover display ~360x400dp) and
+  // short landscape windows cannot fit the tall stacked player. Compact modes
+  // keep the transport visible and move Queue into the top bar.
+  const shortStacked = !split && height < 540;
+  const shortLandscape = split && !wide && height < 520;
+  const compactPlayer = shortStacked || shortLandscape;
   const track = useCurrentTrack();
   const server = useAuthStore((state) => state.server);
   const offline = useEffectiveOffline();
@@ -176,8 +186,23 @@ export const PlayerScreen = memo(function PlayerScreen({
   const ownQueueProgress = useSharedValue(0);
   const queueP = queueProgress ?? ownQueueProgress;
   const artSize = split
-    ? Math.max(120, Math.min(height * 0.6, wide ? 440 : width * 0.34))
-    : Math.min(width - 56, 360);
+    ? Math.max(
+        96,
+        Math.min(
+          shortLandscape ? height * 0.52 : height * 0.6,
+          wide ? 440 : width * 0.34,
+        ),
+      )
+    : shortStacked
+      ? Math.max(
+          72,
+          Math.min(
+            width - 48,
+            148,
+            height - (insets.top + 58) - insets.bottom - 12 - 172 - 10,
+          ),
+        )
+      : Math.min(width - 56, 420, height * 0.42);
   // Hide the cover exactly at the screen edge; full viewport width overshoots
   // by hundreds of pixels on tablets and wide windows.
   const coverTravel = Math.max(1, (width + artSize) / 2);
@@ -199,6 +224,31 @@ export const PlayerScreen = memo(function PlayerScreen({
     },
     [onSharedRect],
   );
+  // onLayout reports size changes, not position-only moves (notably on web:
+  // stack→split keeps the 72px play wrapper's size while moving it across the
+  // screen). Re-measure every shared element after any layout change so the
+  // morph overlay follows the real player and the overview is never stale.
+  useEffect(() => {
+    const measureAll = () => {
+      reportRect('art', artRef);
+      reportRect('title', titleRef);
+      reportRect('play', playRef);
+    };
+    measureAll();
+    const raf = requestAnimationFrame(measureAll);
+    return () => cancelAnimationFrame(raf);
+  }, [
+    height,
+    insets.bottom,
+    insets.top,
+    reportRect,
+    shortLandscape,
+    shortStacked,
+    split,
+    track?.coverArt,
+    track?.id,
+    width,
+  ]);
   // Closing the player resets the queue sheet so the next open starts clean.
   const close = useCallback(() => {
     setQueueOpen(false);
@@ -232,7 +282,6 @@ export const PlayerScreen = memo(function PlayerScreen({
   // modal uses for its mounted flag) and park the shared value in an effect.
   if (!active && queueOpen) setQueueOpen(false);
   if (!active && queueTouched) setQueueTouched(false);
-  if (!active && queueWarm) setQueueWarm(false);
   useEffect(() => {
     if (!active) queueP.set(0);
   }, [active, queueP]);
@@ -247,6 +296,15 @@ export const PlayerScreen = memo(function PlayerScreen({
     const timer = setTimeout(() => setQueueWarm(true), 150);
     return () => clearTimeout(timer);
   }, [active, queueWarm, settled]);
+
+  // Drop the warm queue panel after the parked commit has painted, not inside
+  // the React commit that ends the closing spring. Reopening before the timer
+  // cancels the cleanup and keeps the panel warm.
+  useEffect(() => {
+    if (active || !queueWarm) return undefined;
+    const timer = setTimeout(() => setQueueWarm(false), 500);
+    return () => clearTimeout(timer);
+  }, [active, queueWarm]);
 
   // A closed queue sheet is translated off-screen but stays mounted. On web it
   // must also leave the tab order, or its rows become invisible tab stops.
@@ -286,7 +344,7 @@ export const PlayerScreen = memo(function PlayerScreen({
   // A child React Native Web modal (Add to playlist) owns Escape through its
   // own onRequestClose; closing the player at the same time is wrong.
   useEffect(() => {
-    if (!active || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (!active || overlayRoute || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const childDialog = document.querySelector(
@@ -304,31 +362,33 @@ export const PlayerScreen = memo(function PlayerScreen({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, close, closeQueueSheet, moreOpen, queueOpen]);
+  }, [active, overlayRoute, close, closeQueueSheet, moreOpen, queueOpen]);
 
   // Android back gesture / hardware back closes the queue sheet instead of
   // popping the player route (which used to look like the player minimised).
   useFocusEffect(
     useCallback(() => {
-      if (!queueOpen || Platform.OS !== 'android') return undefined;
+      if (!queueOpen || overlayRoute || Platform.OS !== 'android') return undefined;
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
         closeQueueSheet();
         return true;
       });
       return () => subscription.remove();
-    }, [closeQueueSheet, queueOpen]),
+    }, [closeQueueSheet, overlayRoute, queueOpen]),
   );
 
   // With no sheet open, Android back closes the player overlay/route.
   useFocusEffect(
     useCallback(() => {
-      if (!active || Platform.OS !== 'android' || queueOpen || moreOpen) return undefined;
+      if (!active || overlayRoute || Platform.OS !== 'android' || queueOpen || moreOpen) {
+        return undefined;
+      }
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
         close();
         return true;
       });
       return () => subscription.remove();
-    }, [active, close, moreOpen, queueOpen]),
+    }, [active, overlayRoute, close, moreOpen, queueOpen]),
   );
 
   const sheetDragGesture = useMemo(
@@ -409,6 +469,12 @@ export const PlayerScreen = memo(function PlayerScreen({
   }
 
   const isPlaying = status === 'playing';
+  const shuffleSize = shortStacked ? 40 : 42;
+  const previousSize = shortStacked ? 42 : 46;
+  const playSize = shortStacked ? 60 : 72;
+  const nextSize = shortStacked ? 42 : 46;
+  const repeatSize = shortStacked ? 40 : 42;
+  const playIconSize = shortStacked ? 26 : 30;
   // The backdrop is only visible when the sheet is up; in performance mode it
   // is not rendered at all, so the 900 px URL is not even built.
   const coverUrl =
@@ -497,22 +563,34 @@ export const PlayerScreen = memo(function PlayerScreen({
         <IconButton label="Close player" size={42} variant="soft" onPress={close}>
           <ChevronDown size={22} color={theme.colors.text} />
         </IconButton>
-        <View style={styles.topMeta}>
-          <Text variant="label" tone="tertiary">
-            Now playing
-          </Text>
-          {castTarget ? (
-            <Text variant="caption" tone="accent" numberOfLines={1} style={styles.castLabel}>
-              Casting to {castTarget.name}
+        {shortStacked ? null : (
+          <View style={styles.topMeta}>
+            <Text variant="label" tone="tertiary">
+              Now playing
             </Text>
-          ) : showCodec && codec ? (
-            <Text variant="caption" tone="tertiary">
-              {codec}
-            </Text>
-          ) : null}
-        </View>
+            {castTarget ? (
+              <Text variant="caption" tone="accent" numberOfLines={1} style={styles.castLabel}>
+                Casting to {castTarget.name}
+              </Text>
+            ) : showCodec && codec ? (
+              <Text variant="caption" tone="tertiary">
+                {codec}
+              </Text>
+            ) : null}
+          </View>
+        )}
         <View style={styles.topActions}>
           <FavouriteButton key={track.id} track={track} />
+          {compactPlayer ? (
+            <IconButton
+              label="Open queue"
+              size={42}
+              variant="soft"
+              onPress={openQueueSheet}
+            >
+              <ListMusic size={19} color={theme.colors.text} />
+            </IconButton>
+          ) : null}
           <IconButton label="Devices" size={42} variant="soft" onPress={() => openLibrary('/devices')}>
             <Cast size={19} color={theme.colors.text} />
           </IconButton>
@@ -527,7 +605,13 @@ export const PlayerScreen = memo(function PlayerScreen({
           styles.content,
           split && styles.contentWide,
           split && !wide && styles.contentLandscape,
-          { paddingBottom: split ? insets.bottom + 36 : insets.bottom + 64 },
+          shortLandscape && styles.contentLandscapeShort,
+          shortStacked && styles.contentShortStacked,
+          {
+            paddingBottom: split
+              ? insets.bottom + (shortLandscape ? 16 : 36)
+              : insets.bottom + (shortStacked ? 10 : 64),
+          },
         ]}
       >
         <GestureDetector gesture={coverGesture}>
@@ -562,7 +646,7 @@ export const PlayerScreen = memo(function PlayerScreen({
                     key={track.coverArt ?? track.id}
                     coverArt={track.coverArt}
                     size={artSize}
-                    radius={hideShared ? 10 : wide ? 18 : 14}
+                    radius={theme.radius.artwork}
                   />
                 )}
               </PressableScale>
@@ -570,8 +654,15 @@ export const PlayerScreen = memo(function PlayerScreen({
           </Animated.View>
         </GestureDetector>
 
-        <View style={[styles.info, split && styles.infoWide]}>
-          <View style={styles.titleBlock}>
+        <View
+          style={[
+            styles.info,
+            split && styles.infoWide,
+            shortLandscape && styles.infoShortLandscape,
+            shortStacked && styles.infoShortStacked,
+          ]}
+        >
+          <View style={[styles.titleBlock, compactPlayer && styles.titleBlockShort]}>
             <Animated.View
               ref={titleRef}
               collapsable={false}
@@ -586,7 +677,7 @@ export const PlayerScreen = memo(function PlayerScreen({
             <Text variant="body" tone="secondary" numberOfLines={1}>
               {track.artist ?? 'Unknown artist'}
             </Text>
-            {track.album ? (
+            {track.album && !compactPlayer ? (
               <Text variant="caption" tone="tertiary" numberOfLines={1}>
                 {track.album}
               </Text>
@@ -600,11 +691,23 @@ export const PlayerScreen = memo(function PlayerScreen({
           </View>
 
           <View style={styles.controls}>
-            <IconButton label="Shuffle" size={42} selected={shuffle} onPress={toggleShuffle}>
-              <Shuffle size={18} color={shuffle ? theme.colors.accent : theme.colors.textSecondary} />
+            <IconButton
+              label="Shuffle"
+              size={shuffleSize}
+              selected={shuffle}
+              onPress={toggleShuffle}
+            >
+              <Shuffle
+                size={shortStacked ? 17 : 18}
+                color={shuffle ? theme.colors.accent : theme.colors.textSecondary}
+              />
             </IconButton>
-            <IconButton label="Previous track" size={46} onPress={() => void previous()}>
-              <SkipBack size={24} color={theme.colors.text} fill={theme.colors.text} />
+            <IconButton label="Previous track" size={previousSize} onPress={() => void previous()}>
+              <SkipBack
+                size={shortStacked ? 21 : 24}
+                color={theme.colors.text}
+                fill={theme.colors.text}
+              />
             </IconButton>
             <Animated.View
               ref={playRef}
@@ -617,27 +720,44 @@ export const PlayerScreen = memo(function PlayerScreen({
             >
               <IconButton
                 label={isPlaying ? 'Pause' : 'Play'}
-                size={72}
+                size={playSize}
                 variant="soft"
                 focusable={!hideShared || queueOpen}
                 onPress={() => void toggle()}
               >
                 {isPlaying ? (
-                  <Pause size={30} color={theme.colors.text} fill={theme.colors.text} />
+                  <Pause
+                    size={playIconSize}
+                    color={theme.colors.text}
+                    fill={theme.colors.text}
+                  />
                 ) : (
-                  <Play size={30} color={theme.colors.text} fill={theme.colors.text} />
+                  <Play
+                    size={playIconSize}
+                    color={theme.colors.text}
+                    fill={theme.colors.text}
+                  />
                 )}
               </IconButton>
             </Animated.View>
-            <IconButton label="Next track" size={46} onPress={() => void next()}>
-              <SkipForward size={24} color={theme.colors.text} fill={theme.colors.text} />
+            <IconButton label="Next track" size={nextSize} onPress={() => void next()}>
+              <SkipForward
+                size={shortStacked ? 21 : 24}
+                color={theme.colors.text}
+                fill={theme.colors.text}
+              />
             </IconButton>
-            <IconButton label="Repeat mode" size={42} selected={repeat !== 'off'} onPress={cycleRepeat}>
+            <IconButton
+              label="Repeat mode"
+              size={repeatSize}
+              selected={repeat !== 'off'}
+              onPress={cycleRepeat}
+            >
               {repeat === 'one' ? (
-                <Repeat1 size={18} color={theme.colors.accent} />
+                <Repeat1 size={shortStacked ? 17 : 18} color={theme.colors.accent} />
               ) : (
                 <Repeat
-                  size={18}
+                  size={shortStacked ? 17 : 18}
                   color={repeat === 'all' ? theme.colors.accent : theme.colors.textSecondary}
                 />
               )}
@@ -677,31 +797,34 @@ export const PlayerScreen = memo(function PlayerScreen({
         </Animated.View>
       ) : null}
 
-      <GestureDetector gesture={queueGesture}>
-        <Animated.View style={[styles.queueHandleWrap, { bottom: insets.bottom + 8 }]}>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Open queue"
-            onPress={openQueueSheet}
-            haptic={false}
-          >
-            <View
-              style={[
-                styles.queueHandle,
-                {
-                  backgroundColor: theme.colors.elevated,
-                  borderColor: theme.colors.border,
-                },
-              ]}
+      {compactPlayer ? null : (
+        <GestureDetector gesture={queueGesture}>
+          <Animated.View style={[styles.queueHandleWrap, { bottom: insets.bottom + 8 }]}>
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Open queue"
+              onPress={openQueueSheet}
+              haptic={false}
+              hitSlop={5}
             >
-              <ChevronUp size={15} color={theme.colors.textSecondary} />
-              <Text variant="caption" tone="secondary">
-                Queue
-              </Text>
-            </View>
-          </PressableScale>
-        </Animated.View>
-      </GestureDetector>
+              <View
+                style={[
+                  styles.queueHandle,
+                  {
+                    backgroundColor: theme.colors.elevated,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <ChevronUp size={15} color={theme.colors.textSecondary} />
+                <Text variant="caption" tone="secondary">
+                  Queue
+                </Text>
+              </View>
+            </PressableScale>
+          </Animated.View>
+        </GestureDetector>
+      )}
 
       <ActionSheet
         visible={moreOpen}
@@ -730,7 +853,7 @@ function FavouriteButton({ track }: { track: Track }) {
       await star(server, track.id, { remove: !next });
       await queryClient.invalidateQueries({ queryKey: queryKeys.starred(server) });
       const offline = useOfflineStore.getState();
-      if (offline.index.collections[FAVOURITES_COLLECTION.id]) {
+      if (offline.hasCollection(FAVOURITES_COLLECTION.id)) {
         if (next && !isOfflineNow()) {
           offline.downloadTracks([track], FAVOURITES_COLLECTION, { append: true });
         } else if (!next) {
@@ -796,8 +919,8 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 20,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -825,7 +948,7 @@ const styles = StyleSheet.create({
     gap: 4,
     height: 34,
     paddingHorizontal: 14,
-    borderRadius: 999,
+    borderRadius: radius.pill,
     borderWidth: 1,
   },
   content: {
@@ -848,6 +971,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 32,
     paddingTop: 0,
   },
+  contentLandscapeShort: {
+    gap: 20,
+    paddingHorizontal: 20,
+  },
+  contentShortStacked: {
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 2,
+  },
   artWrap: {
     alignItems: 'center',
   },
@@ -861,8 +993,18 @@ const styles = StyleSheet.create({
     flex: 1,
     maxWidth: 520,
   },
+  infoShortLandscape: {
+    gap: 12,
+  },
+  infoShortStacked: {
+    maxWidth: 420,
+    gap: 8,
+  },
   titleBlock: {
     gap: 4,
+  },
+  titleBlockShort: {
+    gap: 2,
   },
   progressBlock: {
     gap: 2,

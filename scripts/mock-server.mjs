@@ -87,7 +87,7 @@ function albumWithSongs(id) {
 }
 
 const SONG_CATALOG = new Map();
-for (let a = 0; a < 6; a += 1) {
+for (let a = 0; a < ALBUM_COUNT; a += 1) {
   for (let n = 0; n < 4; n += 1) {
     const track = song(`al-${a}`, n);
     SONG_CATALOG.set(track.id, track);
@@ -95,11 +95,82 @@ for (let a = 0; a < 6; a += 1) {
 }
 
 /**
+ * Deterministic native scrobble history for the stats and mix E2E. The recent
+ * 24 days are spread over four local hours so every time-of-day mix has enough
+ * unique tracks; a separate older set 65–88 days back feeds Rediscover.
+ */
+const SCROBBLE_ROWS = (() => {
+  const rows = [];
+  const now = Date.now();
+  const hours = [7, 12, 18, 23];
+  const add = (daysAgo, hour, recent) => {
+    const date = new Date(now - daysAgo * 24 * 60 * 60 * 1000);
+    date.setHours(hour, 0, 0, 0);
+    const slot = hours.indexOf(hour);
+    const mixed = daysAgo + slot;
+    const albumIndex = recent ? mixed % 6 : 6 + (mixed % 6);
+    const trackIndex = mixed % 4;
+    rows.push({
+      id: rows.length + 1,
+      mediaFileId: `song-al-${albumIndex}-${trackIndex}`,
+      submissionTime: Math.floor(date.getTime() / 1000),
+    });
+  };
+  for (let day = 1; day <= 24; day += 1) {
+    for (const hour of hours) add(day, hour, true);
+  }
+  for (let day = 65; day <= 88; day += 1) {
+    for (const hour of hours) add(day, hour, false);
+  }
+  return rows.sort((a, b) => a.submissionTime - b.submissionTime);
+})();
+
+/**
+ * A deterministic subset of the same plays with precise listened time and a
+ * device. The E2E can then check that matching scrobbles are replaced instead
+ * of counted twice.
+ */
+const PRECISE_SESSIONS = SCROBBLE_ROWS.filter((_, index) => index % 3 === 0)
+  .map((row, index) => {
+    const track = SONG_CATALOG.get(row.mediaFileId);
+    if (!track) return null;
+    const startedAt = row.submissionTime * 1000;
+    const durationMs = (track.duration ?? 0) * 1000;
+    return {
+      id: `mock-session-${row.id}`,
+      deviceId: index % 2 === 0 ? 'mock-tablet' : 'mock-phone',
+      deviceName: index % 2 === 0 ? 'Laila · Tablet' : 'Laila · Phone',
+      track: {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationMs,
+      },
+      startedAt,
+      endedAt: startedAt + durationMs,
+      listenedMs: durationMs,
+      positionMs: durationMs,
+      completed: true,
+      skipped: false,
+      interrupted: false,
+      playbackRate: 1,
+    };
+  })
+  .filter(Boolean)
+  .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+
+function nativeSong(id) {
+  const track = SONG_CATALOG.get(id);
+  return track ? { ...track, hasCoverArt: true } : null;
+}
+
+/**
  * Mutable playlist state so E2E can exercise create/rename/delete and track
  * membership. `songIds` references the generated song catalog above.
  */
-const playlists = new Map(
-  [
+function initialPlaylists() {
+  return [
     {
       id: 'pl-1',
       name: 'Evening',
@@ -150,9 +221,39 @@ const playlists = new Map(
       public: false,
       songIds: ['song-al-4-0'],
     },
-  ].map((playlist) => [playlist.id, playlist]),
-);
+    {
+      id: 'pl-smart-top',
+      name: 'Laila · Top played',
+      owner: 'laila',
+      coverArt: 'cover-0',
+      comment: '#laila-smart:top',
+      readonly: false,
+      public: false,
+      songIds: [0, 1, 2, 3].map((n) => `song-al-0-${n}`),
+    },
+  ];
+}
+
+const playlists = new Map();
 let nextPlaylistId = 1;
+// Native auth fixture only; never a real credential. The mock JWT is not a
+// signed token and exists so E2E can exercise the Navidrome native API.
+const NATIVE_PASSWORD = 'laila';
+const nativeSessions = new Set();
+const playbackReports = [];
+let nextNativeSession = 1;
+
+function resetPlaylists() {
+  playlists.clear();
+  for (const playlist of initialPlaylists()) {
+    playlists.set(playlist.id, { ...playlist, songIds: [...playlist.songIds] });
+  }
+  nextPlaylistId = 1;
+  nativeSessions.clear();
+  nextNativeSession = 1;
+}
+
+resetPlaylists();
 
 function playlistSummary(playlist) {
   return {
@@ -161,7 +262,9 @@ function playlistSummary(playlist) {
     songCount: playlist.songIds.length,
     duration: playlist.songIds.length * 63,
     coverArt:
-      playlist.coverArt ?? SONG_CATALOG.get(playlist.songIds[0])?.coverArt ?? 'cover-0',
+      playlist.coverVersion
+        ? `pl-${playlist.id}_${playlist.coverVersion}`
+        : playlist.coverArt ?? SONG_CATALOG.get(playlist.songIds[0])?.coverArt ?? 'cover-0',
     owner: playlist.owner,
     comment: playlist.comment,
     readonly: playlist.readonly,
@@ -270,22 +373,174 @@ function fail(response, code, message) {
   );
 }
 
-const server = http.createServer((request, response) => {
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Expose-Headers': 'X-ND-Authorization, X-Total-Count',
+};
+
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+function nativeToken(request) {
+  const raw = request.headers['x-nd-authorization'];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value ? value.replace(/^Bearer\s+/i, '').trim() : '';
+}
+
+function issueNativeToken() {
+  const token = `mock.jwt.${nextNativeSession}`;
+  nextNativeSession += 1;
+  nativeSessions.add(token);
+  return token;
+}
+
+function nativeJson(response, status, body, refreshedToken, extraHeaders = {}) {
+  response.writeHead(status, {
+    ...CORS_HEADERS,
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    ...(refreshedToken ? { 'X-ND-Authorization': refreshedToken } : {}),
+    ...extraHeaders,
+  });
+  response.end(JSON.stringify(body));
+}
+
+const server = http.createServer(async (request, response) => {
   const url = new URL(request.url ?? '/', `http://${request.headers.host ?? HOST}`);
   if (request.method === 'OPTIONS') {
-    response.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    });
+    response.writeHead(204, CORS_HEADERS);
     response.end();
     return;
   }
 
   const path = url.pathname;
+  if (request.method === 'POST' && path === '/__reset') {
+    resetPlaylists();
+    playbackReports.length = 0;
+    response.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+    });
+    response.end(JSON.stringify({ reset: true }));
+    return;
+  }
+  if (request.method === 'GET' && path === '/__reports') {
+    response.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+    });
+    response.end(JSON.stringify({ reports: playbackReports }));
+    return;
+  }
+  if (request.method === 'POST' && path === '/__expire') {
+    nativeSessions.clear();
+    response.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+    });
+    response.end(JSON.stringify({ expired: true }));
+    return;
+  }
   if (path === '/') {
     response.writeHead(200, { 'Content-Type': 'text/plain' });
     response.end('Laila mock server. Point the app at http://localhost:4545');
+    return;
+  }
+
+  if (request.method === 'POST' && path === '/auth/login') {
+    let credentials = {};
+    try {
+      credentials = JSON.parse((await readBody(request)).toString('utf8'));
+    } catch {
+      nativeJson(response, 400, { error: 'invalid request' });
+      return;
+    }
+    if (
+      String(credentials.username ?? '').toLowerCase() === USERNAME &&
+      credentials.password === NATIVE_PASSWORD
+    ) {
+      const token = issueNativeToken();
+      nativeJson(response, 200, { token }, token);
+    } else {
+      nativeJson(response, 401, { error: 'invalid credentials' });
+    }
+    return;
+  }
+
+  if (path.startsWith('/api/')) {
+    const token = nativeToken(request);
+    if (!nativeSessions.has(token)) {
+      nativeJson(response, 401, { error: 'unauthorized' });
+      return;
+    }
+    const refreshedToken = issueNativeToken();
+    if (request.method === 'GET' && path.startsWith('/api/keepalive/')) {
+      nativeJson(response, 200, { response: 'ok', id: 'keepalive' }, refreshedToken);
+      return;
+    }
+    if (request.method === 'GET' && path === '/api/scrobble') {
+      const from = Number(url.searchParams.get('from') ?? 0);
+      const to = Number(url.searchParams.get('to') ?? Number.MAX_SAFE_INTEGER);
+      const start = Math.max(0, Number(url.searchParams.get('_start') ?? 0));
+      const end = Math.max(start, Number(url.searchParams.get('_end') ?? 500));
+      const rows = SCROBBLE_ROWS.filter(
+        (row) => row.submissionTime >= from && row.submissionTime <= to,
+      );
+      nativeJson(
+        response,
+        200,
+        rows.slice(start, end),
+        refreshedToken,
+        { 'X-Total-Count': String(rows.length) },
+      );
+      return;
+    }
+    if (request.method === 'GET' && path === '/api/song') {
+      let filter = {};
+      try {
+        filter = JSON.parse(url.searchParams.get('_filters') ?? '{}');
+      } catch {
+        filter = {};
+      }
+      const ids = Array.isArray(filter.id)
+        ? filter.id
+        : filter.id
+          ? [filter.id]
+          : [];
+      const songs = ids.map(nativeSong).filter(Boolean);
+      nativeJson(response, 200, songs, refreshedToken, {
+        'X-Total-Count': String(songs.length),
+      });
+      return;
+    }
+    const imageMatch = /^\/api\/playlist\/([^/]+)\/image$/.exec(path);
+    if (imageMatch) {
+      const playlist = findPlaylist(decodeURIComponent(imageMatch[1]));
+      if (!playlist) {
+        nativeJson(response, 404, { error: 'not found' }, refreshedToken);
+        return;
+      }
+      if (playlist.readonly) {
+        nativeJson(response, 403, { error: 'forbidden' }, refreshedToken);
+        return;
+      }
+      if (request.method === 'POST') {
+        if (!String(request.headers['content-type'] ?? '').startsWith('multipart/form-data')) {
+          nativeJson(response, 400, { error: 'invalid form' }, refreshedToken);
+          return;
+        }
+        await readBody(request);
+        playlist.coverVersion = (playlist.coverVersion ?? 0) + 1;
+        nativeJson(response, 200, { status: 'ok' }, refreshedToken);
+        return;
+      }
+    }
+    nativeJson(response, 404, { error: 'not found' }, refreshedToken);
     return;
   }
 
@@ -294,7 +549,14 @@ const server = http.createServer((request, response) => {
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': '*',
     });
-    response.end(JSON.stringify({ protocol: 'segue', versions: [1], name: 'Laila mock hub' }));
+    response.end(
+      JSON.stringify({
+        protocol: 'segue',
+        versions: [1],
+        name: 'Laila mock hub',
+        stats: { versions: [1], retentionMonths: 24 },
+      }),
+    );
     return;
   }
 
@@ -311,11 +573,21 @@ const server = http.createServer((request, response) => {
 
     switch (endpoint) {
       case 'ping':
-        if (authorised) json(response, {});
-        else fail(response, 40, 'Wrong username or password');
+        if (authorised) {
+          json(response, {
+            type: 'navidrome',
+            serverVersion: '0.65.0',
+            openSubsonic: true,
+          });
+        } else fail(response, 40, 'Wrong username or password');
         return;
       case 'getOpenSubsonicExtensions':
-        json(response, { openSubsonicExtensions: [{ name: 'apiKeyAuthentication', versions: [1] }] });
+        json(response, {
+          openSubsonicExtensions: [
+            { name: 'apiKeyAuthentication', versions: [1] },
+            { name: 'playbackReport', versions: [1] },
+          ],
+        });
         return;
       case 'getAlbumList2': {
         const size = Math.min(Number(url.searchParams.get('size') ?? 20), 500);
@@ -566,6 +838,15 @@ const server = http.createServer((request, response) => {
         }
         return;
       }
+      case 'reportPlayback':
+        playbackReports.push({
+          mediaId: url.searchParams.get('mediaId'),
+          state: url.searchParams.get('state'),
+          positionMs: Number(url.searchParams.get('positionMs') ?? 0),
+          ignoreScrobble: url.searchParams.get('ignoreScrobble') === 'true',
+        });
+        json(response, {});
+        return;
       case 'scrobble':
       case 'star':
       case 'unstar':
@@ -707,6 +988,35 @@ wss.on('connection', (ws) => {
         tvDevice.state = { ...tvDevice.state, status: 'paused' };
         send({ type: 'device', device: tvDevice });
       }
+      return;
+    }
+
+    if (message.type === 'stats') {
+      const since = Number(message.since ?? 0);
+      const until = Number(message.until ?? Date.now());
+      const limit = Math.max(1, Math.min(Number(message.limit ?? 500), 2000));
+      let rows = PRECISE_SESSIONS.filter(
+        (session) => session.startedAt >= since && session.startedAt <= until,
+      );
+      if (message.after) {
+        const after = message.after;
+        rows = rows.filter(
+          (session) =>
+            session.startedAt > after.startedAt ||
+            (session.startedAt === after.startedAt && session.id > after.id),
+        );
+      }
+      const page = rows.slice(0, limit);
+      const last = page[page.length - 1];
+      send({
+        type: 'statsResult',
+        re: message.id,
+        ok: true,
+        sessions: page,
+        ...(rows.length > page.length && last
+          ? { next: { startedAt: last.startedAt, id: last.id } }
+          : {}),
+      });
       return;
     }
 

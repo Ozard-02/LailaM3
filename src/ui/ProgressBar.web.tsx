@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -16,10 +17,19 @@ interface WebProgressBarProps {
   showThumb?: boolean;
   label?: string;
   formatValue?: (value: number) => string;
+  /** Interpolate changes on the compositor; the native side uses Reanimated. */
+  smooth?: boolean;
+  /** Changes on seek/track change; the smooth bar snaps instead of sliding. */
+  smoothKey?: string;
+  /** Pauses interpolation while not playing. */
+  smoothPlaying?: boolean;
 }
 
 const HIDE_DELAY = 700;
 const PILL_WIDTH = 58;
+const SMOOTH_MIN_MS = 200;
+const SMOOTH_MAX_MS = 1200;
+const SMOOTH_DEFAULT_MS = 500;
 
 /**
  * Web implementation uses a real `<input type="range">`. Firefox does not fire
@@ -35,6 +45,9 @@ export function ProgressBar({
   showThumb = false,
   label,
   formatValue,
+  smooth = false,
+  smoothKey = '',
+  smoothPlaying = true,
 }: WebProgressBarProps) {
   const theme = useTheme();
   const [scrub, setScrub] = useState<number | null>(null);
@@ -45,6 +58,11 @@ export function ProgressBar({
   const barRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const draggingRef = useRef(false);
+  // Last animated sample: measures the real update interval like the native
+  // hook does, so 2 Hz local playback and 1 Hz cast polls both move evenly.
+  const sampleRef = useRef({ key: smoothKey, ratio: 0, at: 0 });
+  const [smoothDuration, setSmoothDuration] = useState(SMOOTH_DEFAULT_MS);
+  const [smoothSnap, setSmoothSnap] = useState(false);
 
   const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
   const displayRatio = scrub ?? ratio;
@@ -52,6 +70,42 @@ export function ProgressBar({
   const safeMax = Math.max(1, Math.round(max));
   const inputValue = Math.max(0, Math.min(safeMax, displayValue));
   const tooltip = formatValue ? formatValue(displayValue) : formatTime(displayValue);
+
+  // Synchronize before paint so a seek/track snap never animates with the
+  // previous sample's duration, and each regular sample uses the elapsed time
+  // since the one before it. Refs are only touched inside effects/handlers.
+  useLayoutEffect(() => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const sample = sampleRef.current;
+    const keyChanged = sample.key !== smoothKey;
+    const backwards = (sample.ratio - ratio) * max;
+    const forward = (ratio - sample.ratio) * max;
+    const jumped =
+      sample.at === 0 ||
+      keyChanged ||
+      !smooth ||
+      backwards > 2 ||
+      forward > 5;
+    if (jumped) {
+      sample.key = smoothKey;
+      sample.ratio = ratio;
+      sample.at = now;
+      setSmoothSnap(true);
+      return;
+    }
+    if (ratio !== sample.ratio) {
+      const elapsed = now - sample.at;
+      setSmoothDuration(
+        Math.max(
+          SMOOTH_MIN_MS,
+          Math.min(SMOOTH_MAX_MS, Math.round(elapsed || SMOOTH_DEFAULT_MS)),
+        ),
+      );
+      sample.ratio = ratio;
+      sample.at = now;
+    }
+    setSmoothSnap(false);
+  }, [max, ratio, smooth, smoothKey]);
 
   useEffect(() => {
     if (scrub === null || interacting) return;
@@ -162,10 +216,13 @@ export function ProgressBar({
     commit(next);
   };
 
+  const wrapperHeight = Math.max(height + 12, 20);
+  const touchExpand = Math.max(0, Math.ceil((44 - wrapperHeight) / 2));
+
   const wrapper: CSSProperties = {
     position: 'relative',
     width: '100%',
-    height: Math.max(height + 12, 20),
+    height: wrapperHeight,
     display: 'flex',
     alignItems: 'center',
     outline: focused ? `2px solid ${theme.colors.accent}` : 'none',
@@ -175,6 +232,11 @@ export function ProgressBar({
     touchAction: 'none',
     userSelect: 'none',
   };
+
+  // Transform-only interpolation (width/left transitions repaint layout every
+  // frame) with an interval matched to the engine's real sample cadence.
+  const smoothTransition =
+    smooth && smoothPlaying && scrub === null && !theme.reduceMotion && !smoothSnap;
 
   const track: CSSProperties = {
     position: 'absolute',
@@ -191,30 +253,48 @@ export function ProgressBar({
     position: 'absolute',
     left: 0,
     top: 0,
-    width: `${displayRatio * 100}%`,
+    width: '100%',
     height,
     borderRadius: height / 2,
     backgroundColor: theme.colors.accent,
+    transformOrigin: 'left center',
+    transform: `scaleX(${displayRatio})`,
+    transition: smoothTransition
+      ? `transform ${smoothDuration}ms linear`
+      : undefined,
   };
 
   const showThumbNow = showThumb || hover || focused || scrub !== null;
+  const thumbTrack: CSSProperties = {
+    position: 'absolute',
+    left: 0,
+    top: '50%',
+    width: '100%',
+    height: 0,
+    transform: `translateX(${displayRatio * 100}%)`,
+    pointerEvents: 'none',
+    transition: smoothTransition
+      ? `transform ${smoothDuration}ms linear`
+      : undefined,
+  };
   const thumb: CSSProperties = {
     position: 'absolute',
-    left: `${displayRatio * 100}%`,
-    top: '50%',
+    left: -6,
+    top: -6,
     width: 12,
     height: 12,
     borderRadius: 6,
-    marginLeft: -6,
-    marginTop: -6,
     backgroundColor: theme.colors.accent,
     opacity: showThumbNow ? 1 : 0,
     pointerEvents: 'none',
   };
 
+  const tooltipEdge = PILL_WIDTH / 2;
   const tooltipStyle: CSSProperties = {
     position: 'absolute',
-    left: `${displayRatio * 100}%`,
+    // Keep the 58px pill inside the track at 0% and 100% (the native bar
+    // already clamps; web used to hang ~29px beyond either edge).
+    left: `clamp(${tooltipEdge}px, ${displayRatio * 100}%, calc(100% - ${tooltipEdge}px))`,
     bottom: height + 14,
     transform: 'translateX(-50%)',
     minWidth: PILL_WIDTH,
@@ -225,7 +305,7 @@ export function ProgressBar({
     justifyContent: 'center',
     backgroundColor: theme.colors.elevated,
     border: `1px solid ${theme.colors.border}`,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.card,
     color: theme.colors.text,
     fontSize: 13,
     lineHeight: '18px',
@@ -256,6 +336,18 @@ export function ProgressBar({
       onPointerUp={(event: React.PointerEvent<HTMLDivElement>) => endDrag(event.clientX)}
       onPointerCancel={() => endDrag()}
     >
+      {onSeek && touchExpand > 0 ? (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: -touchExpand,
+            bottom: -touchExpand,
+          }}
+        />
+      ) : null}
       {onSeek ? (
         <input
           ref={inputRef}
@@ -295,7 +387,9 @@ export function ProgressBar({
       <div style={track}>
         <div style={fill} />
       </div>
-      <div style={thumb} />
+      <div style={thumbTrack}>
+        <div style={thumb} />
+      </div>
       {onSeek && scrub !== null ? (
         <div data-testid="seek-preview" style={tooltipStyle}>
           {tooltip}

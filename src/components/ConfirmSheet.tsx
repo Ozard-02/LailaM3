@@ -1,6 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { BottomSheetModal } from '@/ui/BottomSheetModal';
 import { Button } from '@/ui/Button';
 import { Text } from '@/ui/Text';
@@ -71,8 +72,8 @@ export function ConfirmSheet({
 
 const styles = StyleSheet.create({
   sheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     paddingTop: 18,
     paddingHorizontal: 18,

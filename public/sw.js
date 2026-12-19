@@ -22,6 +22,8 @@ self.addEventListener('activate', (event) => {
 function isPrivateRequest(url) {
   return (
     url.pathname.startsWith('/rest/') ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/auth/') ||
     url.pathname.startsWith('/connect/') ||
     url.pathname.includes('/stream') ||
     url.pathname.includes('/download')

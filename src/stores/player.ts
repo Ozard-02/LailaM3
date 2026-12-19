@@ -1,6 +1,4 @@
-import { createCoalescedJSONStorage } from '@/adapters/storage/coalesced';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import type { Album, Track } from '@/core/models';
 import {
   applyTrackPatches,
@@ -26,7 +24,7 @@ import type { DlnaRenderer } from '@/core/dlna/types';
 import { safeSeekTime } from '@/core/audio/seek';
 import { resolveDuration } from '@/core/audio/duration';
 import { filterExcludedSongs } from '@/core/exclusions';
-import { downloadedTracks, FAVOURITES_COLLECTION, nextDownloadedIndex } from '@/core/offline';
+import { FAVOURITES_COLLECTION, nextDownloadedIndexFromLookup } from '@/core/offline';
 import { queryKeys, serverKey } from '@/core/queryKeys';
 import { getPlaylist, getRandomSongs, getSong, star, updatePlaylist } from '@/core/subsonic/client';
 import {
@@ -51,13 +49,19 @@ import {
   loadShuffleExclusions,
   refreshExcludedSongIds,
 } from '@/services/exclusions';
-import { appStore } from '@/services/appStorage';
 import { invalidatePlaylistQueries, queryClient } from '@/services/query';
 import { isServerUsable, useAuthStore } from './auth';
-import { clearLastPlay, markPlay, submitScrobble } from './player/session';
+import {
+  clearLastPlay,
+  markPlay,
+  startPlaybackReporting,
+  submitScrobble,
+} from './player/session';
 import { sourceFor } from './player/sources';
 import { isOfflineNow, useOfflineStore } from './offline';
+import { offlineRepository } from '@/services/offlineRepository';
 import { useSettingsStore } from './settings';
+import { startPlayerPersistence } from './player/persistence';
 
 export interface PlayerState {
   queueState: QueueState;
@@ -129,23 +133,6 @@ export interface PlayerState {
   ) => AutoAdvanceDecision;
 }
 
-type PlayerPersisted = { queueState: QueueState; volume: number };
-
-const storage = createCoalescedJSONStorage<PlayerPersisted>(
-  {
-    getItem: (name) => appStore.get(name),
-    setItem: (name, value) => appStore.set(name, value),
-    removeItem: (name) => appStore.remove(name),
-  },
-  {
-    // Position, buffered and duration change 2–4×/s but are not persisted.
-    // Comparing the queue reference keeps the whole queue out of the write
-    // path: 11 ms of JSON per tick with a 10k-track queue.
-    changed: (next, previous) =>
-      next.queueState !== previous.queueState || next.volume !== previous.volume,
-  },
-);
-
 const RADIO_BATCH = 40;
 const RADIO_LOW_WATER = 8;
 let radioPending: Promise<boolean> | null = null;
@@ -156,9 +143,7 @@ let castLastPosition = 0;
 let castLastDuration = 0;
 let sourceRefresh: Promise<void> | null = null;
 
-export const usePlayerStore = create<PlayerState>()(
-  persist(
-    (set, get) => {
+export const usePlayerStore = create<PlayerState>()((set, get) => {
       const stopCastPolling = () => {
         if (castPoll) clearInterval(castPoll);
         castPoll = null;
@@ -248,8 +233,8 @@ export const usePlayerStore = create<PlayerState>()(
           return;
         }
         if (isOfflineNow() && !useOfflineStore.getState().localUri(track.id)) {
-          const nextIndex = nextDownloadedIndex(
-            useOfflineStore.getState().index,
+          const nextIndex = nextDownloadedIndexFromLookup(
+            useOfflineStore.getState().lookup,
             state.queue,
             state.index,
             state.repeat === 'all',
@@ -719,7 +704,7 @@ export const usePlayerStore = create<PlayerState>()(
           const server = useAuthStore.getState().server;
           if (!server) return false;
           if (isOfflineNow()) {
-            const tracks = downloadedTracks(useOfflineStore.getState().index);
+            const tracks = await offlineRepository.listAllTracks();
             if (!tracks.length) return false;
             set({
               radioMode: false,
@@ -1367,31 +1352,10 @@ export const usePlayerStore = create<PlayerState>()(
           }
         },
       };
-    },
-    {
-      name: 'laila.player',
-      storage,
-      // Unversioned data (version 0) has the same queue/volume shape.
-      version: 1,
-      migrate: (persisted) => persisted as PlayerState,
-      partialize: (state) => ({
-        queueState: state.queueState,
-        volume: state.volume,
-      }),
-      // Do not load the persisted queue into the audio engine on launch. On
-      // Android the native player can still carry playWhenReady=true from the
-      // previous process, which made a track start with no input. The queue is
-      // restored in the UI; the first play loads and seeks it explicitly.
-      // Also stop any orphaned native playback before the UI reports state.
-      onRehydrateStorage: () => () => {
-        void audioEngine
-          .pause()
-          .then(() => logger.debug('Paused the audio engine on player rehydrate'))
-          .catch(() => undefined);
-      },
-    },
-  ),
-);
+});
+
+startPlayerPersistence(usePlayerStore);
+startPlaybackReporting(usePlayerStore);
 
 export function useCurrentTrack(): Track | undefined {
   return usePlayerStore((state) => selectCurrentTrack(state.queueState));

@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Shuffle } from '@/ui/icons';
 import { AlbumGrid } from '@/components/AlbumGrid';
@@ -7,11 +7,11 @@ import { BackButton } from '@/components/BackButton';
 import { Screen } from '@/components/Screen';
 import { useArtist } from '@/hooks/useLibrary';
 import { useArtistShuffle } from '@/hooks/useArtistShuffle';
-import { offlineArtists } from '@/core/offline';
+import { useOfflineArtist } from '@/hooks/useOfflineLibrary';
 import { useTheme } from '@/theme/ThemeProvider';
 import { paletteCoverUrl } from '@/theme/palette';
 import { useAuthStore } from '@/stores/auth';
-import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
+import { useEffectiveOffline } from '@/stores/offline';
 import { Artwork } from '@/ui/Artwork';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
@@ -31,11 +31,8 @@ export default function ArtistScreen() {
   const { shuffleArtist, busy: shuffleBusy, error: shuffleError } = useArtistShuffle();
   const server = useAuthStore((state) => state.server);
   const offline = useEffectiveOffline();
-  const offlineIndex = useOfflineStore((state) => state.index);
-  const offlineArtist = useMemo(
-    () => (offline ? offlineArtists(offlineIndex).find((item) => item.id === id) : undefined),
-    [offline, offlineIndex, id],
-  );
+  const offlineArtistQuery = useOfflineArtist(offline ? id : undefined);
+  const offlineArtist = offlineArtistQuery.data ?? undefined;
   const activeArtist = offline ? offlineArtist : artist.data;
 
   useEffect(() => {
@@ -45,10 +42,10 @@ export default function ArtistScreen() {
     return () => resetArtwork();
   }, [activeArtist?.coverArt, server, setArtworkFromUrl, resetArtwork]);
 
-  if (!offline && artist.isLoading) {
+  if ((!offline && artist.isLoading) || (offline && offlineArtistQuery.loading && !offlineArtist)) {
     return (
       <Screen>
-        <Skeleton style={{ width: 180, height: 180, borderRadius: 90 }} />
+        <Skeleton style={{ width: 180, height: 180, borderRadius: theme.radius.pill }} />
         <Skeleton style={{ width: 260, height: 34 }} />
       </Screen>
     );
@@ -93,7 +90,7 @@ export default function ArtistScreen() {
     <Screen>
       <BackButton />
       <View style={[styles.header, compact && styles.headerCompact]}>
-        <Artwork coverArt={data.coverArt} size={compact ? 150 : 190} radius={compact ? 75 : 95} />
+        <Artwork coverArt={data.coverArt} size={compact ? 150 : 190} radius={theme.radius.pill} />
         <View style={styles.headerText}>
           <Text variant="label" tone="accent">
             Artist

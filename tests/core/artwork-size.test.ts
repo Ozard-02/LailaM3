@@ -2,14 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { coverRequestSize } from '@/ui/artwork-size';
 
 describe('coverRequestSize', () => {
-  it('keeps the existing 2x request outside performance mode', () => {
-    expect(coverRequestSize(56, false)).toBe(112);
-    expect(coverRequestSize(347.5, false)).toBe(695);
+  it('rounds 2x requests up to standard buckets', () => {
+    expect(coverRequestSize(56, false)).toBe(128);
+    expect(coverRequestSize(347.5, false)).toBe(768);
   });
 
-  it('asks for the laid-out size in performance mode', () => {
+  it('asks for the exact laid-out 1x size in performance mode', () => {
     expect(coverRequestSize(56, true)).toBe(56);
     expect(coverRequestSize(347.5, true)).toBe(348);
+  });
+
+  it('keeps small card-width jitter on the same URL in normal mode', () => {
+    expect(coverRequestSize(171, false)).toBe(384);
+    expect(coverRequestSize(166, false)).toBe(384);
   });
 
   it('never requests a zero-pixel cover', () => {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { BottomSheetModal } from './BottomSheetModal';
 import { PressableScale } from './PressableScale';
 import { Text } from './Text';
@@ -62,8 +63,8 @@ export function ActionSheet({ visible, title, items, onClose }: ActionSheetProps
 
 const styles = StyleSheet.create({
   sheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     paddingTop: 18,
     paddingHorizontal: 18,
@@ -77,7 +78,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     height: 48,
-    borderRadius: 12,
+    borderRadius: radius.card,
     paddingHorizontal: 8,
   },
 });

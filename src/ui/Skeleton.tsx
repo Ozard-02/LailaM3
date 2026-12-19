@@ -49,7 +49,7 @@ export function Skeleton({ style }: { style?: ViewStyle }) {
       <View
         style={[
           styles.base,
-          { backgroundColor: theme.colors.elevated2, borderRadius: theme.radius.sm },
+          { backgroundColor: theme.colors.elevated2, borderRadius: theme.radius.card },
           style,
           { opacity: 0.6 },
         ]}
@@ -61,7 +61,7 @@ export function Skeleton({ style }: { style?: ViewStyle }) {
     <Animated.View
       style={[
         styles.base,
-        { backgroundColor: theme.colors.elevated2, borderRadius: theme.radius.sm },
+        { backgroundColor: theme.colors.elevated2, borderRadius: theme.radius.card },
         style,
         animated,
       ]}

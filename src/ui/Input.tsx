@@ -42,7 +42,7 @@ export function Input({
           {
             backgroundColor: theme.colors.elevated,
             borderColor: error ? theme.colors.danger : theme.colors.border,
-            borderRadius: theme.radius.md,
+            borderRadius: theme.radius.card,
           },
         ]}
       >

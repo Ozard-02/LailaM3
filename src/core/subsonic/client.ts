@@ -208,6 +208,7 @@ async function request(
   const url = buildUrl(config, endpoint, params);
   const nonIdempotent = new Set([
     'scrobble',
+    'reportPlayback',
     'star',
     'unstar',
     'createPlaylist',
@@ -262,9 +263,28 @@ async function request(
   throw new SubsonicError(0, `Network error: ${endpoint}`, { endpoint });
 }
 
-export async function ping(config: ServerConfig, signal?: AbortSignal): Promise<void> {
-  await request(config, 'ping', {}, signal);
-  logger.info('Subsonic ping ok', { host: new URL(normalizeBaseUrl(config.url)).host });
+export interface ServerInfo {
+  type?: string;
+  serverVersion?: string;
+  openSubsonic?: boolean;
+}
+
+export async function ping(
+  config: ServerConfig,
+  signal?: AbortSignal,
+): Promise<ServerInfo> {
+  const envelope = await request(config, 'ping', {}, signal);
+  const info: ServerInfo = {
+    type: str(envelope.type),
+    serverVersion: str(envelope.serverVersion),
+    openSubsonic: bool(envelope.openSubsonic),
+  };
+  logger.info('Subsonic ping ok', {
+    host: new URL(normalizeBaseUrl(config.url)).host,
+    type: info.type,
+    serverVersion: info.serverVersion,
+  });
+  return info;
 }
 
 export async function getOpenSubsonicExtensions(
@@ -578,6 +598,41 @@ export async function scrobble(
   );
 }
 
+export type PlaybackReportState = 'starting' | 'playing' | 'paused' | 'stopped';
+
+export interface PlaybackReport {
+  mediaId: string;
+  positionMs: number;
+  state: PlaybackReportState;
+  playbackRate?: number;
+  ignoreScrobble?: boolean;
+}
+
+/**
+ * OpenSubsonic `playbackReport` (Navidrome 0.62+). State transitions are not
+ * idempotent, so the request helper never retries them; the next heartbeat or
+ * state change is the recovery path.
+ */
+export async function reportPlayback(
+  config: ServerConfig,
+  report: PlaybackReport,
+  signal?: AbortSignal,
+): Promise<void> {
+  await request(
+    config,
+    'reportPlayback',
+    {
+      mediaId: report.mediaId,
+      mediaType: 'song',
+      positionMs: Math.max(0, Math.round(report.positionMs)),
+      state: report.state,
+      playbackRate: report.playbackRate ?? 1,
+      ignoreScrobble: report.ignoreScrobble ?? false,
+    },
+    signal,
+  );
+}
+
 export async function star(
   config: ServerConfig,
   id: string,
@@ -637,6 +692,7 @@ export const subsonic = {
   getLyricsBySongId,
   getLyrics,
   scrobble,
+  reportPlayback,
   star,
   getPlayQueue,
   savePlayQueue,

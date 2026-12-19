@@ -53,19 +53,37 @@
     "plugins": [
       "expo-router",
       "./plugins/withAndroidAbiSplits",
+      "./plugins/withAndroidShortcuts",
       "expo-splash-screen",
       "expo-image",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
+      "./plugins/withAndroidBackupRules",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Laila uses your photo library only when you choose a playlist cover."
+        }
+      ],
       [
         "expo-build-properties",
         {
           "android": {
             "usesCleartextTraffic": true,
             "enableMinifyInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": true
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "buildArchs": [
+              "arm64-v8a",
+              "armeabi-v7a"
+            ]
           }
         }
-      ]
+      ],
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true

@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUIStore } from '@/stores/ui';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { BottomSheetModal } from '@/ui/BottomSheetModal';
 import { IconButton } from '@/ui/IconButton';
 import { Text } from '@/ui/Text';
@@ -52,7 +53,7 @@ function Group({ title, shortcuts }: { title: string; shortcuts: Shortcut[] }) {
                   {
                     backgroundColor: theme.colors.elevated2,
                     borderColor: theme.colors.border,
-                    borderRadius: theme.radius.sm,
+                    borderRadius: theme.radius.artwork,
                   },
                 ]}
               >
@@ -119,8 +120,8 @@ export function ShortcutsSheet() {
 
 const styles = StyleSheet.create({
   sheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     paddingTop: 18,
     paddingHorizontal: 18,

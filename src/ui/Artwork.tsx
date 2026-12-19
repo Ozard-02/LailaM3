@@ -3,7 +3,6 @@ import { memo, useMemo } from 'react';
 import { Music2 } from '@/ui/icons';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { buildCoverUrl } from '@/core/subsonic/params';
-import { coverUri } from '@/core/offline';
 import { useAuthStore } from '@/stores/auth';
 import { useOfflineStore } from '@/stores/offline';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -28,7 +27,7 @@ export const Artwork = memo(function Artwork({
 }: ArtworkProps) {
   const theme = useTheme();
   const server = useAuthStore((state) => state.server);
-  const localCover = useOfflineStore((state) => coverUri(state.index, coverArt));
+  const localCover = useOfflineStore((state) => state.coverUri(coverArt));
   const requestSize = coverRequestSize(size, theme.performanceMode);
   const uri =
     localCover ??
@@ -38,7 +37,12 @@ export const Artwork = memo(function Artwork({
   // expo-image keys its header-aware load on the source reference. A fresh
   // object every render made web re-fetch and re-blob every cover.
   const source = useMemo(
-    () => (uri ? (localCover ? { uri: localCover } : { uri, headers }) : undefined),
+    () =>
+      uri
+        ? localCover
+          ? { uri: localCover }
+          : { uri, headers }
+        : undefined,
     [headers, localCover, uri],
   );
 

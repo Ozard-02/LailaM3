@@ -1,17 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, login, openSettings, test } from './support';
 
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
-  await page.getByPlaceholder('your username').fill('laila');
-  await page.getByPlaceholder('paste your API key').fill('test-key');
-  await page.getByRole('button', { name: 'Remember this server' }).click();
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
-}
-
-async function openSettings(page: Page) {
-  await page.getByRole('button', { name: 'Settings' }).click();
+async function openPerformance(page: Page) {
+  await openSettings(page, 'Appearance');
   await expect(page.getByTestId('performance-mode')).toBeVisible();
 }
 
@@ -22,9 +13,9 @@ async function playFirstTrack(page: Page) {
 }
 
 test.describe('performance mode', () => {
-  test('turns on manually, hides the blur toggle and persists', async ({ page }) => {
+  test('turns on manually, hides the blur toggle and persists @slow', async ({ page }) => {
     await login(page);
-    await openSettings(page);
+    await openPerformance(page);
 
     const card = page.getByTestId('performance-mode');
     await expect(card.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute(
@@ -44,17 +35,10 @@ test.describe('performance mode', () => {
     await expect(page.getByText('Reduce blur effects')).toHaveCount(0);
 
     await page.reload();
-    await openSettings(page);
+    await openPerformance(page);
     await expect(
       page.getByTestId('performance-mode').getByRole('button', { name: 'On', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  test('skips parked artwork, 1x covers and the blurred backdrop when on', async ({ page }) => {
-    await login(page);
-    await openSettings(page);
-    const card = page.getByTestId('performance-mode');
-    await card.getByRole('button', { name: 'On', exact: true }).click();
 
     await page.goto('/');
     await playFirstTrack(page);
@@ -82,7 +66,7 @@ test.describe('performance mode', () => {
     await expect(page.getByTestId('player-backdrop').locator('img')).toHaveCount(0);
   });
 
-  test('keeps the parked player cover in normal mode', async ({ page }) => {
+  test('keeps the parked player cover in normal mode @slow', async ({ page }) => {
     await login(page);
     await playFirstTrack(page);
     await expect(

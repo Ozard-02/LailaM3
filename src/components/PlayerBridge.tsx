@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { audioEngine } from '@/services/audio';
 import { useAuthStore } from '@/stores/auth';
 import { useCurrentTrack, usePlayerStore } from '@/stores/player';
@@ -13,16 +13,6 @@ export function PlayerBridge() {
   const performanceMode = theme.performanceMode;
   const setArtworkFromUrl = theme.setArtworkFromUrl;
   const resetArtwork = theme.resetArtwork;
-  const notificationAsked = useRef(false);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android' || !track || notificationAsked.current) return;
-    if (Number(Platform.Version) < 33) return;
-    notificationAsked.current = true;
-    void PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-    ).catch(() => undefined);
-  }, [track]);
 
   useEffect(() => {
     const unsubscribe = audioEngine.subscribe((state) => {

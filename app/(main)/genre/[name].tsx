@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { Play } from '@/ui/icons';
 import { StyleSheet, View } from 'react-native';
@@ -6,12 +5,13 @@ import { BackButton } from '@/components/BackButton';
 import { Screen } from '@/components/Screen';
 import { TrackRow } from '@/components/TrackRow';
 import { useSongsByGenre } from '@/hooks/useLibrary';
-import { offlineTracksByGenre } from '@/core/offline';
-import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
+import { useOfflineTracksByGenre } from '@/hooks/useOfflineLibrary';
+import { useEffectiveOffline } from '@/stores/offline';
 import { usePlayerStore } from '@/stores/player';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorState } from '@/ui/ErrorState';
+import { radius } from '@/theme/tokens';
 import { Skeleton } from '@/ui/Skeleton';
 import { Text } from '@/ui/Text';
 
@@ -21,11 +21,8 @@ export default function GenreScreen() {
   const songs = useSongsByGenre(genre);
   const playTracks = usePlayerStore((state) => state.playTracks);
   const offline = useEffectiveOffline();
-  const offlineIndex = useOfflineStore((state) => state.index);
-  const data = useMemo(
-    () => (offline ? offlineTracksByGenre(offlineIndex, genre) : (songs.data ?? [])),
-    [offline, offlineIndex, genre, songs.data],
-  );
+  const offlineSongs = useOfflineTracksByGenre(genre);
+  const data = offline ? offlineSongs.data : (songs.data ?? []);
 
   return (
     <Screen>
@@ -56,7 +53,7 @@ export default function GenreScreen() {
       ) : !offline && songs.isLoading ? (
         <View style={styles.skeletons}>
           {Array.from({ length: 8 }).map((_, index) => (
-            <Skeleton key={index} style={{ width: '100%', height: 58, borderRadius: 8 }} />
+            <Skeleton key={index} style={{ width: '100%', height: 58, borderRadius: radius.card }} />
           ))}
         </View>
       ) : data.length ? (

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useBottomChromeInset } from '@/hooks/useBottomChromeInset';
 import { usePlayerStore } from '@/stores/player';
 import { useUIStore } from '@/stores/ui';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -14,6 +15,7 @@ const TOAST_MS = 4000;
 export function ToastHost() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const chromeInset = useBottomChromeInset();
   const toast = useUIStore((state) => state.toast);
   const hideToast = useUIStore((state) => state.hideToast);
   // Only the empty/not-empty primitive matters here. Subscribing to the whole
@@ -39,7 +41,10 @@ export function ToastHost() {
   if (!toast) return null;
 
   return (
-    <View pointerEvents="box-none" style={[styles.host, { bottom: insets.bottom + 84 }]}>
+    <View
+      pointerEvents="box-none"
+      style={[styles.host, { bottom: Math.max(chromeInset, insets.bottom) + 12 }]}
+    >
       <Animated.View
         entering={theme.reduceMotion ? undefined : FadeInDown.duration(180)}
         exiting={theme.reduceMotion ? undefined : FadeOutDown.duration(140)}
@@ -55,7 +60,7 @@ export function ToastHost() {
                 : toast.tone === 'success'
                   ? theme.colors.success
                   : theme.colors.border,
-            borderRadius: theme.radius.lg,
+            borderRadius: theme.radius.card,
           },
         ]}
       >

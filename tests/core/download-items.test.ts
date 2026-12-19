@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DownloadEntry, OfflineCollection, OfflineTrack } from '@/core/offline';
+import type { DownloadEntry, OfflineTrack } from '@/core/offline';
+import type { OfflineCollectionSummary } from '@/core/offline/repository';
 import { buildDownloadItems, downloadItemKey } from '@/utils/downloadItems';
 
 const track = (id: string) => ({ id, title: `Track ${id}` });
@@ -11,12 +12,14 @@ const entry = (id: string): OfflineTrack => ({
   downloadedAt: 1,
   extension: 'flac',
 });
-const collection = (id: string): OfflineCollection => ({
+const collection = (id: string): OfflineCollectionSummary => ({
   id,
   type: 'album',
   name: `Collection ${id}`,
-  trackIds: [],
   downloadedAt: 1,
+  trackCount: 0,
+  downloadedCount: 0,
+  totalBytes: 0,
 });
 
 describe('buildDownloadItems', () => {

@@ -6,6 +6,8 @@ import { resolvePerformanceMode } from '@/core/device-tier';
 import { isLowMemoryRuntime } from '@/services/device';
 import { useSettingsStore } from '@/stores/settings';
 import { useUIStore } from '@/stores/ui';
+import { useAuthStore } from '@/stores/auth';
+import { keepSessionAlive } from '@/services/navidromeAuth';
 
 /** Low-memory devices drop decoded covers when the app leaves the foreground. */
 function clearImageCacheInPerformanceMode() {
@@ -27,7 +29,10 @@ export function AppStateBridge() {
   useEffect(() => {
     const setForeground = (value: boolean) => {
       useUIStore.getState().setForeground(value);
-      if (!value) {
+      if (value) {
+        const auth = useAuthStore.getState();
+        if (auth.server) void keepSessionAlive(auth.server, auth.remember);
+      } else {
         void flushPersistedState();
         clearImageCacheInPerformanceMode();
       }

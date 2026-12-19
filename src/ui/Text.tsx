@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentRef } from 'react';
-import { Text as RNText, type TextProps as RNTextProps } from 'react-native';
+import { Platform, Text as RNText, type TextProps as RNTextProps } from 'react-native';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { typography } from '@/theme/tokens';
 
@@ -10,10 +10,18 @@ export interface TextProps extends RNTextProps {
   variant?: TextVariant;
   tone?: TextTone;
   numberOfLines?: number;
+  /** Override the automatic heading semantics; `null` renders plain text. */
+  headingLevel?: 1 | 2 | 3 | null;
 }
 
 export const Text = forwardRef<ComponentRef<typeof RNText>, TextProps>(function Text(
-  { variant = 'body', tone = 'primary', style, ...rest },
+  {
+    variant = 'body',
+    tone = 'primary',
+    headingLevel: headingLevelOverride,
+    style,
+    ...rest
+  },
   ref,
 ) {
   const theme = useTheme();
@@ -30,12 +38,25 @@ export const Text = forwardRef<ComponentRef<typeof RNText>, TextProps>(function 
               ? '#FFFFFF'
               : theme.colors.text;
 
-  const heading = variant === 'display' || variant === 'largeTitle' || variant === 'title';
+  const automaticHeadingLevel =
+    variant === 'display' || variant === 'largeTitle'
+      ? 1
+      : variant === 'title'
+        ? 2
+        : undefined;
+  const headingLevel =
+    headingLevelOverride === undefined ? automaticHeadingLevel : headingLevelOverride;
+  // RN Web maps accessibilityLevel to aria-level; native keeps role=header.
+  const webHeading =
+    Platform.OS === 'web' && headingLevel !== null && headingLevel !== undefined
+      ? ({ accessibilityLevel: headingLevel } as Record<string, number>)
+      : null;
   return (
     <RNText
       {...rest}
+      {...webHeading}
       ref={ref}
-      accessibilityRole={rest.accessibilityRole ?? (heading ? 'header' : undefined)}
+      accessibilityRole={rest.accessibilityRole ?? (headingLevel ? 'header' : undefined)}
       style={[theme.typography[variant], { color }, style]}
     />
   );

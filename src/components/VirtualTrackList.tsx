@@ -14,6 +14,7 @@ import type { Track } from '@/core/models';
 import { isOfflineNow, useOfflineStore } from '@/stores/offline';
 import { usePlayerStore } from '@/stores/player';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Button } from '@/ui/Button';
 import { IconButton } from '@/ui/IconButton';
 import { Text } from '@/ui/Text';
@@ -288,7 +289,7 @@ const styles = StyleSheet.create({
     right: 12,
     zIndex: 20,
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: radius.card,
     paddingHorizontal: 12,
     paddingVertical: 8,
     flexDirection: 'row',

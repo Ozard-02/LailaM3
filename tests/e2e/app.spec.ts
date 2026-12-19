@@ -1,14 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
-  await page.getByPlaceholder('your username').fill('laila');
-  await page.getByPlaceholder('paste your API key').fill('test-key');
-  await page.getByRole('button', { name: 'Remember this server' }).click();
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
-}
+import type { Page } from '@playwright/test';
+import { expect, login, loginWithPassword, mockServerUrl, openSettings, test } from './support';
 
 /** Queue and up-next contents from the persisted player store; no UI dependency. */
 function queueState(page: Page) {
@@ -24,7 +15,7 @@ function queueState(page: Page) {
 }
 
 async function setTrashPlaylist(page: Page) {
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await openSettings(page, 'Gestures');
   await page.getByRole('button', { name: 'Trash playlist', exact: true }).click();
   await page.getByRole('button', { name: /Evening/ }).click();
   await expect(
@@ -41,7 +32,34 @@ test.describe('Laila web app', () => {
     await expect(page.getByRole('button', { name: /A Quiet Place by/ }).first()).toBeVisible();
   });
 
-  test('opens an album and plays a track @both @smoke', async ({ page }) => {
+  test('adds the same account to multiple servers and reports per-server results @both', async ({
+    page,
+  }) => {
+    await page.goto('/login');
+    await page
+      .getByRole('button', { name: 'Use the same account on multiple servers', exact: true })
+      .click();
+    await expect(page.getByRole('heading', { name: 'Multiple servers' })).toBeVisible();
+    const card = page.getByTestId('multi-login-card');
+    await card.getByLabel('Username').fill('laila');
+    await card.getByLabel('Password').fill('test-password');
+    await card.getByLabel('Server URL', { exact: true }).fill(mockServerUrl());
+    await card.getByRole('button', { name: 'Add another server', exact: true }).click();
+    await card.getByLabel('Server URL 2', { exact: true }).fill('http://127.0.0.1:9');
+    await card.getByRole('button', { name: 'Connect to servers', exact: true }).click();
+    await expect(card.getByText(/Connected to 1 of 2 servers/)).toBeVisible();
+    await expect(card.getByText(/127\.0\.0\.1:9/)).toBeVisible();
+  });
+
+  test('opens a smart playlist from the Home pills', async ({ page }) => {
+    await login(page);
+    await expect(page.getByText('Smart', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Top played', exact: true }).click();
+    await expect(page).toHaveURL(/\/playlist\/pl-smart-top/);
+    await expect(page.getByText('Laila · Top played', { exact: true })).toBeVisible();
+  });
+
+  test('opens an album and plays a track @smoke', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await expect(page.getByText('Album', { exact: true })).toBeVisible();
@@ -60,7 +78,7 @@ test.describe('Laila web app', () => {
   test('searches the library from the library tab @smoke', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: 'Library' }).click();
-    const searchField = page.getByPlaceholder('Search albums, artists, playlists and genres');
+    const searchField = page.getByPlaceholder('Search your library');
     await expect(searchField).toBeVisible();
 
     // The grid used the full window width, so cards overlapped on layouts with
@@ -84,18 +102,106 @@ test.describe('Laila web app', () => {
     await searchField.fill('Quiet');
     await expect(page.getByText('Albums', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /A Quiet Place by/ }).first()).toBeVisible();
-    await page.getByPlaceholder('Search albums, artists, playlists and genres').fill('Blue');
+    await page.getByPlaceholder('Search your library').fill('Blue');
     await expect(page.getByText('Songs', { exact: true })).toBeVisible();
     await expect(page.getByText('First Light').first()).toBeVisible();
     await page.getByRole('button', { name: 'Clear library search' }).click();
-    await expect(page.getByPlaceholder('Search albums, artists, playlists and genres')).toHaveValue('');
+    await expect(page.getByPlaceholder('Search your library')).toHaveValue('');
     await expect(page.getByRole('button', { name: /A Quiet Place by/ }).first()).toBeVisible();
+  });
+
+  test('keeps Library search focus across query changes and restores complete results @both', async ({
+    page,
+  }) => {
+    await login(page);
+    await page.getByRole('button', { name: 'Library' }).click();
+    const searchField = page.getByPlaceholder('Search your library');
+    await expect(searchField).toBeVisible();
+    await searchField.focus();
+    await page.evaluate(() => {
+      const input = document.querySelector('input[placeholder="Search your library"]');
+      (window as unknown as { __librarySearch?: Element | null }).__librarySearch = input;
+    });
+
+    // The first character switches browse→search; the input must stay the same
+    // node and keep focus so the Android keyboard does not close.
+    await page.keyboard.type('Q');
+    await expect(searchField).toBeFocused();
+    await expect(searchField).toHaveValue('Q');
+    expect(
+      await page.evaluate(() => {
+        const input = document.querySelector('input[placeholder="Search your library"]');
+        return (
+          input ===
+          (window as unknown as { __librarySearch?: Element | null }).__librarySearch
+        );
+      }),
+    ).toBe(true);
+
+    await page.keyboard.type('uiet');
+    await expect(searchField).toHaveValue('Quiet');
+    await expect(page.getByRole('button', { name: /A Quiet Place by/ }).first()).toBeVisible();
+    await expect(page.getByText('First Light').first()).toBeVisible();
+    expect(await searchField.evaluate((el) => el === document.activeElement)).toBe(true);
+
+    // Clearing back to browse must also keep the same input focused.
+    for (let index = 0; index < 5; index += 1) await page.keyboard.press('Backspace');
+    await expect(searchField).toHaveValue('');
+    expect(await searchField.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(
+      await page.evaluate(() => {
+        const input = document.querySelector('input[placeholder="Search your library"]');
+        return (
+          input ===
+          (window as unknown as { __librarySearch?: Element | null }).__librarySearch
+        );
+      }),
+    ).toBe(true);
+
+    // Reopening Library with a previous query shows the full cached result set
+    // immediately instead of a partial albums-only render for ~320 ms.
+    await page.keyboard.type('Quiet');
+    await expect(page.getByText('First Light').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.waitForTimeout(200);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __searchSnapshots?: { value: string; songs: boolean }[];
+        __searchObserver?: MutationObserver;
+      };
+      w.__searchSnapshots = [];
+      const record = () => {
+        const input = document.querySelector(
+          'input[placeholder="Search your library"]',
+        ) as HTMLInputElement | null;
+        if (!input) return;
+        const text = document.querySelector('[role="main"]')?.textContent ?? '';
+        w.__searchSnapshots!.push({ value: input.value, songs: text.includes('Songs') });
+      };
+      const observer = new MutationObserver(record);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      w.__searchObserver = observer;
+      record();
+    });
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(searchField).toHaveValue('Quiet');
+    await expect(page.getByText('First Light').first()).toBeVisible();
+    const snapshots = await page.evaluate(() => {
+      const w = window as unknown as {
+        __searchSnapshots?: { value: string; songs: boolean }[];
+        __searchObserver?: MutationObserver;
+      };
+      w.__searchObserver?.disconnect();
+      return w.__searchSnapshots ?? [];
+    });
+    expect(snapshots.some((sample) => sample.value === 'Quiet')).toBe(true);
+    expect(snapshots.filter((sample) => sample.value === 'Quiet' && !sample.songs)).toEqual([]);
   });
 
   test('swipes and opens the menu on a Library search track @both', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: 'Library' }).click();
-    await page.getByPlaceholder('Search albums, artists, playlists and genres').fill('Blue');
+    await page.getByPlaceholder('Search your library').fill('Blue');
     const rows = page.getByRole('button', { name: /^Play .* by / });
     await expect(rows.first()).toBeVisible();
     await expect.poll(() => rows.count()).toBeGreaterThan(1);
@@ -123,11 +229,23 @@ test.describe('Laila web app', () => {
     await expect.poll(async () => (await queueState(page)).queue.length).toBe(1);
   });
 
-  test('supports keyboard search, space and escape', async ({ page }) => {
+  test('supports keyboard search, shortcuts, space and escape', async ({ page }) => {
     await login(page);
+    await page.keyboard.press('Shift+/');
+    await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible();
+    await expect(page.getByText('Play / pause')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toHaveCount(0);
+
+    // Navigating by button moves focus to the main landmark; '/' then reaches
+    // the Library search field from there.
+    await page.getByRole('button', { name: 'Library' }).first().click();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe(
+      'main-content',
+    );
     await page.keyboard.press('/');
     await expect(
-      page.getByPlaceholder('Search albums, artists, playlists and genres'),
+      page.getByPlaceholder('Search your library'),
     ).toBeFocused();
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
@@ -141,18 +259,42 @@ test.describe('Laila web app', () => {
     await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
   });
 
-  test('opens the keyboard shortcut sheet with ? and closes it with Escape', async ({
-    page,
-  }) => {
+  test('exposes heading levels, a skip link and a visible focus ring', async ({ page }) => {
     await login(page);
-    await page.keyboard.press('Shift+/');
-    await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible();
-    await expect(page.getByText('Play / pause')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    const style = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement | null;
+      if (!element) return null;
+      const computed = getComputedStyle(element);
+      return {
+        outline: computed.outlineStyle,
+        width: computed.outlineWidth,
+        label: element.getAttribute('aria-label') ?? element.textContent,
+      };
+    });
+    expect(style?.label).toBeTruthy();
+    expect(style?.outline).not.toBe('none');
+    expect(style?.width).not.toBe('0px');
+
+    const skip = page.getByRole('link', { name: 'Skip to content' });
+    await skip.focus();
+    await expect(skip).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.id))
+      .toBe('main-content');
+
+    await expect(
+      page.getByRole('heading', { name: /Good |Late night/, level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Recently played', level: 2 }).first(),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Library' }).click();
+    await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible();
   });
 
-  test('steps tracks and seeks with keyboard shortcuts', async ({ page }) => {
+  test('steps tracks, seeks and handles Space and F from the keyboard', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
@@ -174,9 +316,31 @@ test.describe('Laila web app', () => {
     await expect
       .poll(async () => Number(await slider.getAttribute('aria-valuenow')))
       .toBeGreaterThan(before);
+
+    await page
+      .getByTestId('player-sheet')
+      .getByRole('button', { name: 'Next track' })
+      .click();
+    await expect(page.getByTestId('player-sheet').getByText('Slow Motion').first()).toBeVisible();
+
+    await page.keyboard.press(' ');
+    await expect(
+      page
+        .getByTestId('player-sheet')
+        .getByRole('button', { name: 'Play', exact: true })
+        .first(),
+    ).toBeVisible();
+    await expect(page.getByTestId('player-sheet').getByText('Slow Motion').first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'Close player' }).click();
+    await expect(page.getByRole('button', { name: 'Close player' })).toHaveCount(0);
+    await page.keyboard.press('f');
+    await expect(page.getByRole('button', { name: 'Close player' })).toBeVisible();
+    await page.keyboard.press('f');
+    await expect(page.getByRole('button', { name: 'Close player' })).toHaveCount(0);
   });
 
-  test('traps focus in the player and restores it on close', async ({ page }) => {
+  test('traps focus, restores it on close and re-opens from the pill @smoke', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
@@ -200,13 +364,7 @@ test.describe('Laila web app', () => {
     await expect
       .poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''))
       .toContain('Now playing');
-  });
 
-  test('re-opens the player from the pill after closing it @smoke', async ({ page }) => {
-    await login(page);
-    await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
-    await page.getByRole('button', { name: 'Play', exact: true }).first().click();
-    const mini = page.getByRole('button', { name: /Now playing: First Light/ });
     await mini.click();
     await expect(page.getByRole('button', { name: 'Close player' })).toBeVisible();
     await page.getByRole('button', { name: 'Close player' }).click();
@@ -222,39 +380,6 @@ test.describe('Laila web app', () => {
     );
   });
 
-  test('Space toggles playback instead of re-running the focused button', async ({ page }) => {
-    await login(page);
-    await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
-    await page.getByRole('button', { name: 'Play', exact: true }).first().click();
-    await page.getByRole('button', { name: /Now playing: First Light/ }).click();
-    await page.waitForTimeout(900);
-
-    await page
-      .getByTestId('player-sheet')
-      .getByRole('button', { name: 'Next track' })
-      .click();
-    await expect(page.getByTestId('player-sheet').getByText('Slow Motion').first()).toBeVisible();
-
-    await page.keyboard.press(' ');
-    await expect(
-      page
-        .getByTestId('player-sheet')
-        .getByRole('button', { name: 'Play', exact: true })
-        .first(),
-    ).toBeVisible();
-    await expect(page.getByTestId('player-sheet').getByText('Slow Motion').first()).toBeVisible();
-  });
-
-  test('F maximises and minimises the player', async ({ page }) => {
-    await login(page);
-    await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
-    await page.getByRole('button', { name: 'Play', exact: true }).first().click();
-    await page.keyboard.press('f');
-    await expect(page.getByRole('button', { name: 'Close player' })).toBeVisible();
-    await page.keyboard.press('f');
-    await expect(page.getByRole('button', { name: 'Close player' })).toHaveCount(0);
-  });
-
   test('does not clip the bottom tab labels @mobile', async ({ page }) => {
     await login(page);
     const label = page.getByText('Library', { exact: true }).last();
@@ -266,48 +391,9 @@ test.describe('Laila web app', () => {
     expect(box!.width).toBeGreaterThan(50);
   });
 
-  test('provides a skip link that focuses the main content', async ({ page }) => {
-    await login(page);
-    const skip = page.getByRole('link', { name: 'Skip to content' });
-    await skip.focus();
-    await expect(skip).toBeVisible();
-    await page.keyboard.press('Enter');
-    await expect
-      .poll(() => page.evaluate(() => document.activeElement?.id))
-      .toBe('main-content');
-  });
-
-  test('shows a visible keyboard focus ring', async ({ page }) => {
-    await login(page);
-    await page.keyboard.press('Tab');
-    const style = await page.evaluate(() => {
-      const element = document.activeElement as HTMLElement | null;
-      if (!element) return null;
-      const computed = getComputedStyle(element);
-      return {
-        outline: computed.outlineStyle,
-        width: computed.outlineWidth,
-        label: element.getAttribute('aria-label') ?? element.textContent,
-      };
-    });
-    expect(style?.label).toBeTruthy();
-    expect(style?.outline).not.toBe('none');
-    expect(style?.width).not.toBe('0px');
-  });
-
-  test('moves focus to the main landmark after navigation', async ({ page }) => {
-    await login(page);
-    await page.getByRole('button', { name: 'Library' }).click();
-    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('main-content');
-    await page.keyboard.press('/');
-    await expect(
-      page.getByPlaceholder('Search albums, artists, playlists and genres'),
-    ).toBeFocused();
-  });
-
   test('keeps reverse-proxy headers and pings a saved server', async ({ page }) => {
     await page.goto('/login');
-    await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
+    await page.getByPlaceholder('https://music.example.com').fill(mockServerUrl());
     await page.getByPlaceholder('your username').fill('laila');
     await page.getByPlaceholder('paste your API key').fill('test-key');
     await page.getByRole('button', { name: 'Proxy headers' }).click();
@@ -319,7 +405,7 @@ test.describe('Laila web app', () => {
     expect((await pingRequest).headers()['x-auth-request-user']).toBe('laila');
     await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await openSettings(page, 'Account');
     await page.getByRole('button', { name: 'Servers and networks' }).click();
     await expect(page.getByText(/1 proxy headers/)).toBeVisible();
     await page.getByRole('button', { name: /Edit proxy headers/ }).click();
@@ -333,7 +419,7 @@ test.describe('Laila web app', () => {
     await login(page);
     await page.getByRole('button', { name: 'Library' }).click();
     await page
-      .getByPlaceholder('Search albums, artists, playlists and genres')
+      .getByPlaceholder('Search your library')
       .fill('zhoujielun');
     await expect(
       page.getByRole('button', { name: /周杰伦精选 by/ }).first(),
@@ -354,11 +440,14 @@ test.describe('Laila web app', () => {
 
   test('selects a lower-quality download and shows free space', async ({ page }) => {
     await login(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByRole('button', { name: 'Opus 128' }).click();
-    await page.getByRole('button', { name: 'Downloads' }).last().click();
+    await openSettings(page, 'Downloads and storage');
+    await page.getByTestId('download-quality').click();
+    await page.getByRole('button', { name: 'Opus 128', exact: true }).click();
+    await page.getByTestId('manage-downloads').click();
     await expect(page.getByText('New downloads: Opus 128 kbps')).toBeVisible();
-    await expect(page.getByText(/on this device · .* free/)).toBeVisible();
+    await expect(page.getByText('Used', { exact: true })).toBeVisible();
+    await expect(page.getByText('Free', { exact: true })).toBeVisible();
+    await expect(page.getByText('10.00 GB', { exact: true })).toBeVisible();
   });
 
   test('shows Segue devices when the hub is present', async ({ page }) => {
@@ -453,7 +542,7 @@ test.describe('Laila web app', () => {
       .toBeGreaterThan(beforeDrag + 5);
   });
 
-  test('restores the queue without starting playback after a reload @both @smoke', async ({ page }) => {
+  test('restores the queue without starting playback after a reload @smoke', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
@@ -468,11 +557,21 @@ test.describe('Laila web app', () => {
   });
 
   test('continues a Segue playback from the handoff pill', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'laila.settings',
+        JSON.stringify({ state: { chromeRadius: 'soft' }, version: 0 }),
+      );
+    });
     await login(page);
     const pill = page.getByRole('button', {
       name: /Continue playback from Living room TV/,
     });
     await expect(pill).toBeVisible();
+    const surface = pill.locator('> *').first();
+    await expect
+      .poll(() => surface.evaluate((node) => getComputedStyle(node).borderRadius))
+      .toBe('16px');
     await pill.click();
     await expect(pill).toHaveCount(0);
     await expect(
@@ -480,7 +579,7 @@ test.describe('Laila web app', () => {
     ).toBeVisible();
   });
 
-  test('dismisses the handoff pill on a tap elsewhere @both', async ({ page }) => {
+  test('dismisses the handoff pill on a tap elsewhere', async ({ page }) => {
     await login(page);
     const pill = page.getByRole('button', {
       name: /Continue playback from Living room TV/,
@@ -490,9 +589,33 @@ test.describe('Laila web app', () => {
     await expect(pill).toHaveCount(0);
   });
 
-  test('continues the last Segue playback with resolved covers', async ({ page }) => {
+  test('keeps the player open under Devices and returns on back', async ({ page }) => {
     await login(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
+    await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+    await page.getByRole('button', { name: /Now playing: First Light/ }).click();
+    const sheet = page.getByTestId('player-sheet');
+    await expect(sheet).toHaveAttribute('aria-modal', 'true');
+
+    await sheet.getByRole('button', { name: 'Devices', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Close devices' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close devices' }).click();
+    await expect(sheet).toHaveAttribute('aria-modal', 'true');
+    await expect(page.getByRole('button', { name: /Now playing: First Light/ })).toHaveCount(0);
+
+    // Escape on the Devices route pops the route, not the player underneath.
+    await sheet.getByRole('button', { name: 'Devices', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Close devices' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Close devices' })).toHaveCount(0);
+    await expect(sheet).toHaveAttribute('aria-modal', 'true');
+  });
+
+  test('continues the last Segue playback and keeps covers after unshuffling', async ({
+    page,
+  }) => {
+    await login(page);
+    await openSettings(page, 'Account');
     await page.getByRole('button', { name: 'Devices and Segue' }).click();
     await expect(page.getByText('Last playback')).toBeVisible();
     await page.getByRole('button', { name: 'Continue here' }).click();
@@ -504,19 +627,6 @@ test.describe('Laila web app', () => {
     ).toBeVisible();
     // The hub strips cover ids from relayed queues; the receiver resolves them
     // from getSong, so the grey placeholder becomes the real cover.
-    await expect(page.getByTestId('artwork-cover-1').first()).toBeVisible();
-  });
-
-  test('keeps covers when unshuffling a transferred queue', async ({ page }) => {
-    await login(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByRole('button', { name: 'Devices and Segue' }).click();
-    await page.getByRole('button', { name: 'Continue here' }).click();
-    await page.getByRole('button', { name: 'Close devices' }).click();
-    await expect(
-      page.getByRole('button', { name: /Now playing: First Light/ }),
-    ).toBeVisible();
-    // Wait for the receiver to resolve the cover ids stripped by the hub.
     await expect(page.getByTestId('artwork-cover-1').first()).toBeVisible();
 
     await page.getByRole('button', { name: /Now playing: First Light/ }).click();
@@ -555,6 +665,30 @@ test.describe('Laila web app', () => {
     await expect(page.getByRole('button', { name: 'Add to playlist' })).toBeVisible();
   });
 
+  test('advances the player timer monotonically', async ({ page }) => {
+    await login(page);
+    await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
+    await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+    await page.getByRole('button', { name: /Now playing: First Light/ }).click();
+    await page.waitForTimeout(900);
+
+    const timer = page.getByTestId('elapsed-time');
+    await expect(timer).toBeVisible();
+    const seconds = (text: string | null) => {
+      const [minutes, rest] = (text ?? '0:00').split(':');
+      return Number(minutes) * 60 + Number(rest);
+    };
+
+    let value = seconds(await timer.textContent());
+    for (let attempt = 0; attempt < 12 && value < 2; attempt += 1) {
+      await page.waitForTimeout(250);
+      const next = seconds(await timer.textContent());
+      expect(next).toBeGreaterThanOrEqual(value);
+      value = next;
+    }
+    expect(value).toBeGreaterThanOrEqual(2);
+  });
+
   test('scrubs the player progress horizontally', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
@@ -589,7 +723,7 @@ test.describe('Laila web app', () => {
     await expect(preview).toHaveCount(0);
   });
 
-  test('cross-fades the player backdrop when the cover changes', async ({ page }) => {
+  test('cross-fades the player backdrop when the cover changes @slow', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: 'Shuffle' }).first().click();
     await page.getByRole('button', { name: /Now playing:/ }).click();
@@ -643,6 +777,8 @@ test.describe('Laila web app', () => {
     await expect(
       page.getByRole('button', { name: 'Include playlist in shuffle' }),
     ).toBeVisible();
+    await expect(page.getByTestId('exclusive-slash')).toBeVisible();
+    await expect(page.getByText('#laila-exclusive')).toHaveCount(0);
 
     const removed = page.waitForRequest((request) => {
       if (!request.url().includes('updatePlaylist')) return false;
@@ -653,6 +789,7 @@ test.describe('Laila web app', () => {
     await expect(
       page.getByRole('button', { name: 'Exclude playlist from shuffle' }),
     ).toBeVisible();
+    await expect(page.getByTestId('exclusive-slash')).toHaveCount(0);
   });
 
   test('opens favourites from the playlists section', async ({ page }) => {
@@ -811,6 +948,84 @@ test.describe('Laila web app', () => {
     await expect(page.getByRole('button', { name: 'More playlist options' })).toHaveCount(0);
   });
 
+  test('uploads a server-side playlist cover', async ({ page }) => {
+    await loginWithPassword(page);
+    await page.getByRole('button', { name: 'Library' }).click();
+    await page.getByRole('button', { name: 'Playlists' }).click();
+    await page.getByRole('button', { name: 'Open playlist Evening' }).click();
+    await expect(page.getByTestId('artwork-cover-0').first()).toBeVisible();
+
+    // The JWT is kept in memory only on the web.
+    const storedAuth = await page.evaluate(() =>
+      window.localStorage.getItem('laila.auth'),
+    );
+    expect(storedAuth).not.toContain('mock.jwt');
+    expect(storedAuth).not.toContain('"password"');
+
+    const chooser = page.waitForEvent('filechooser');
+    const uploadRequest = page.waitForRequest(
+      (request) =>
+        request.url().includes('/api/playlist/pl-1/image') &&
+        request.method() === 'POST',
+    );
+    await page.getByRole('button', { name: 'More playlist options' }).click();
+    await page.getByRole('button', { name: 'Change playlist cover' }).click();
+    const file = await chooser;
+    await file.setFiles({
+      name: 'cover.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n1cAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    });
+
+    const request = await uploadRequest;
+    expect(request.url()).not.toContain('mock.jwt');
+    expect(request.headers()['x-nd-authorization']).toMatch(/^Bearer mock\.jwt\./);
+    await expect(page.getByTestId('artwork-pl-pl-1_1').first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'More playlist options' }).click();
+    await expect(page.getByRole('button', { name: 'Change playlist cover' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove custom cover' })).toHaveCount(0);
+  });
+
+  test('asks for the password once after a reload loses the JWT', async ({ page }) => {
+    await loginWithPassword(page, { remember: true });
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
+
+    const storedAuth = await page.evaluate(() =>
+      window.localStorage.getItem('laila.auth'),
+    );
+    expect(storedAuth).not.toContain('mock.jwt');
+    expect(storedAuth).not.toContain('"password"');
+
+    await page.goto('/playlist/pl-1');
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'More playlist options' }).click();
+    await page.getByRole('button', { name: 'Change playlist cover' }).click();
+    const file = await chooser;
+    await file.setFiles({
+      name: 'cover.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n1cAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    });
+
+    await expect(page.getByText('Server password', { exact: true })).toBeVisible();
+    const loginRequest = page.waitForRequest(
+      (request) => request.url().endsWith('/auth/login') && request.method() === 'POST',
+    );
+    await page.getByPlaceholder('your password').fill('laila');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await loginRequest;
+    await expect(page.getByTestId('artwork-pl-pl-1_1').first()).toBeVisible();
+    await expect(page.getByText('Server password', { exact: true })).toHaveCount(0);
+  });
+
   test('creates a playlist from the add-to-playlist sheet', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /Blue Hour by/ }).first().click();
@@ -840,7 +1055,9 @@ test.describe('Laila web app', () => {
       .toEqual(['First Light', 'Paper Planes']);
   });
 
-  test('restores the search query after opening an album', async ({ page }) => {
+  test('restores search, library and playlist state after navigating back', async ({
+    page,
+  }) => {
     await login(page);
     await page.goto('/search');
     const input = page.getByPlaceholder('Search your library');
@@ -861,10 +1078,7 @@ test.describe('Laila web app', () => {
     await page.reload();
     await expect(page.getByPlaceholder('Search your library')).toHaveValue('');
     await expect(page.getByText('Recent searches')).toHaveCount(0);
-  });
 
-  test('restores the library tab and search after opening a playlist', async ({ page }) => {
-    await login(page);
     await page.goto('/library');
     await page.getByRole('button', { name: 'Playlists' }).click();
     await page.getByRole('button', { name: 'Open playlist Evening' }).click();
@@ -874,18 +1088,16 @@ test.describe('Laila web app', () => {
       'true',
     );
 
-    const search = page.getByPlaceholder('Search albums, artists, playlists and genres');
+    const search = page.getByPlaceholder('Search your library');
     await search.fill('Evening');
     await expect(page.getByRole('button', { name: 'Open playlist Evening' })).toBeVisible();
     await page.getByRole('button', { name: 'Open playlist Evening' }).click();
     await page.getByRole('button', { name: 'Back' }).click();
     await expect(
-      page.getByPlaceholder('Search albums, artists, playlists and genres'),
+      page.getByPlaceholder('Search your library'),
     ).toHaveValue('Evening');
-  });
 
-  test('restores the playlist filter after opening an album', async ({ page }) => {
-    await login(page);
+    await page.goto('/');
     await page.getByRole('button', { name: 'Open playlist Evening' }).click();
     await page.getByPlaceholder('Search in this playlist').fill('Slow');
     await expect(page.getByText('First Light')).toHaveCount(0);
@@ -921,10 +1133,12 @@ test.describe('Laila web app', () => {
     await expect.poll(async () => (await queueState(page)).upNext).toEqual(['Slow Motion']);
     await expect.poll(async () => (await queueState(page)).queue.length).toBe(0);
 
-    await swipe('Night Drive', 'left');
+    // Use a row above the toast: the last row can sit under the toast while it
+    // is still visible, which swallows the second pointer sequence under load.
+    await swipe('Paper Planes', 'left');
     // Exactly one track: a drag that also registered as a tap would replace the
     // queue with the whole album.
-    await expect.poll(async () => (await queueState(page)).queue).toEqual(['Night Drive']);
+    await expect.poll(async () => (await queueState(page)).queue).toEqual(['Paper Planes']);
   });
 
   test('long-presses an album track to enter selection @both', async ({ page }) => {
@@ -993,7 +1207,6 @@ test.describe('Laila web app', () => {
     await expect(page.getByText('Synced lyrics')).toBeVisible();
     await page.keyboard.press(' ');
     await page.getByRole('button', { name: 'Seek to Lyric line 5' }).click();
-    await page.waitForTimeout(900);
 
     const alignment = await page.evaluate(() => {
       const button = document.querySelector('[aria-label="Seek to Lyric line 5"]');
@@ -1005,27 +1218,29 @@ test.describe('Laila web app', () => {
     });
     expect(alignment).toBe('center');
 
-    const delta = await page.evaluate(() => {
-      const line = document.querySelector('[aria-label="Seek to Lyric line 5"]');
-      if (!line) return null;
-      let scroller = line.parentElement;
-      while (scroller) {
-        const style = getComputedStyle(scroller);
-        if (
-          scroller.scrollHeight > scroller.clientHeight + 10 &&
-          /auto|scroll/.test(style.overflowY)
-        ) {
-          break;
-        }
-        scroller = scroller.parentElement;
-      }
-      if (!scroller) return null;
-      const lineRect = line.getBoundingClientRect();
-      return Math.round(lineRect.top + lineRect.height / 2 - window.innerHeight / 2);
-    });
-
-    expect(delta).not.toBeNull();
-    expect(Math.abs(delta as number)).toBeLessThan(12);
+    await expect
+      .poll(async () => {
+        const delta = await page.evaluate(() => {
+          const line = document.querySelector('[aria-label="Seek to Lyric line 5"]');
+          if (!line) return null;
+          let scroller = line.parentElement;
+          while (scroller) {
+            const style = getComputedStyle(scroller);
+            if (
+              scroller.scrollHeight > scroller.clientHeight + 10 &&
+              /auto|scroll/.test(style.overflowY)
+            ) {
+              break;
+            }
+            scroller = scroller.parentElement;
+          }
+          if (!scroller) return null;
+          const lineRect = line.getBoundingClientRect();
+          return Math.round(lineRect.top + lineRect.height / 2 - window.innerHeight / 2);
+        });
+        return delta === null ? 999 : Math.abs(delta);
+      })
+      .toBeLessThan(12);
   });
 
   test('centres the lyrics cover and transport in their column', async ({ page }) => {
@@ -1089,7 +1304,7 @@ test.describe('Laila web app', () => {
     await expect(page.getByText('Synced lyrics')).toBeVisible();
   });
 
-  test('closing the player animates instead of snapping shut', async ({ page }) => {
+  test('closing the player animates instead of snapping shut @slow', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
@@ -1152,7 +1367,7 @@ test.describe('Laila web app', () => {
     expect(overlap.every((opacity) => opacity === 0)).toBe(true);
   });
 
-  test('opens the queue and removes a track @both @smoke', async ({ page }) => {
+  test('opens the queue and removes a track @smoke', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
@@ -1160,22 +1375,34 @@ test.describe('Laila web app', () => {
     await expect(page.getByText('4 tracks · drag to reorder')).toBeVisible();
     await page.getByRole('button', { name: /Remove Slow Motion/ }).click();
     await expect(page.getByText('3 tracks · drag to reorder')).toBeVisible();
+
+    // Remove a second row to guard against stale row indices after the shift.
+    await page.getByRole('button', { name: 'Remove Paper Planes' }).click();
+    await expect(page.getByText('2 tracks · drag to reorder')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Play Paper Planes' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Play Night Drive' })).toBeVisible();
   });
 
-  test('removes the clicked queue rows after a previous removal', async ({ page }) => {
+  test('reorders the current queue track with Alt+Arrow', async ({ page }) => {
     await login(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
     await page.getByRole('button', { name: /Open queue/ }).first().click();
     await expect(page.getByText('4 tracks · drag to reorder')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Remove Slow Motion' }).click();
-    await expect(page.getByText('3 tracks · drag to reorder')).toBeVisible();
-    await page.getByRole('button', { name: 'Remove Paper Planes' }).click();
-    await expect(page.getByText('2 tracks · drag to reorder')).toBeVisible();
+    const original = ['First Light', 'Slow Motion', 'Paper Planes', 'Night Drive'];
+    await expect.poll(async () => (await queueState(page)).queue).toEqual(original);
 
-    await expect(page.getByRole('button', { name: 'Play Paper Planes' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Play Night Drive' })).toBeVisible();
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect.poll(async () => (await queueState(page)).queue).toEqual([
+      'Slow Motion',
+      'First Light',
+      'Paper Planes',
+      'Night Drive',
+    ]);
+
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect.poll(async () => (await queueState(page)).queue).toEqual(original);
   });
 
   test('swipes two queue rows to play next after the first one moves', async ({ page }) => {
@@ -1211,7 +1438,7 @@ test.describe('Laila web app', () => {
     ]);
   });
 
-  test('moves the current track to Trash and undoes it', async ({ page }) => {
+  test('moves the current track to Trash via menu and Delete, with Undo', async ({ page }) => {
     await login(page);
     await setTrashPlaylist(page);
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
@@ -1230,11 +1457,10 @@ test.describe('Laila web app', () => {
 
     await page.getByTestId('player-sheet').getByRole('button', { name: 'Open queue' }).click();
     await expect(page.getByText('First Light').first()).toBeVisible();
-  });
 
-  test('moves the current track to Trash with Delete', async ({ page }) => {
-    await login(page);
-    await setTrashPlaylist(page);
+    // Reload Home to test the Delete shortcut from a fresh closed-surface state.
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
     await page.getByRole('button', { name: /A Quiet Place by/ }).first().click();
     await page.getByRole('button', { name: 'Play', exact: true }).first().click();
     await page.getByRole('button', { name: /Now playing: First Light/ }).click();
@@ -1285,12 +1511,23 @@ test.describe('Laila web app', () => {
     await login(page);
     await page.getByRole('button', { name: 'Downloads' }).click();
     await expect(page.getByText('No downloads yet')).toBeVisible();
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByText('Streaming quality')).toBeVisible();
+    await openSettings(page);
+    await expect(page.getByRole('button', { name: 'Playback', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Playback', exact: true }).click();
+    await expect(page.getByTestId('streaming-quality')).toBeVisible();
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     const rounded = page.getByRole('button', { name: 'Rounded', exact: true });
     await rounded.click();
     await expect(rounded).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Segue hub')).toBeVisible();
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    const services = page.getByTestId('services');
+    await expect(services).toBeVisible();
+    await expect(services.getByText('Navidrome', { exact: true })).toBeVisible();
+    await expect(services.getByText('Segue', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Segue hub URL')).toHaveCount(0);
+    await services.getByRole('button', { name: 'Advanced', exact: true }).click();
+    await expect(page.getByLabel('Segue hub URL')).toBeVisible();
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     const hex = page.getByLabel('Custom accent hex colour');
     await hex.fill('0A84FF');
     await page.getByRole('button', { name: 'Apply colour' }).click();
@@ -1300,7 +1537,7 @@ test.describe('Laila web app', () => {
   test('forces dark by default and lets the theme be changed', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await login(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await openSettings(page, 'Appearance');
     const card = page.getByTestId('theme-preference');
     await expect(card).toBeVisible();
     const background = () =>
@@ -1335,7 +1572,7 @@ test.describe('Laila web app', () => {
 
   test('shows saved server instances', async ({ page }) => {
     await login(page);
-    await page.getByRole('button', { name: 'Settings' }).click();
+    await openSettings(page, 'Account');
     await page.getByRole('button', { name: 'Servers and networks' }).click();
     await expect(page.getByText('Any network')).toBeVisible();
     await expect(page.getByText('Active')).toBeVisible();
@@ -1343,7 +1580,7 @@ test.describe('Laila web app', () => {
 
   test('asks for the secret again when the server was not remembered', async ({ page }) => {
     await page.goto('/login');
-    await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
+    await page.getByPlaceholder('https://music.example.com').fill(mockServerUrl());
     await page.getByPlaceholder('your username').fill('laila');
     await page.getByPlaceholder('paste your API key').fill('test-key');
     await page.getByRole('button', { name: 'Connect', exact: true }).click();

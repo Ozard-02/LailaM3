@@ -9,7 +9,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBottomChromeInset } from '@/hooks/useBottomChromeInset';
-import { Text } from '@/ui/Text';
+import { BackButton } from './BackButton';
+import { PageHeading } from './PageHeading';
 
 export interface ScreenProps {
   title?: string;
@@ -20,6 +21,10 @@ export interface ScreenProps {
   contentStyle?: ScrollViewProps['contentContainerStyle'];
   /** Measured width of the padded body, after the sidebar/rail. */
   onBodyLayout?: (event: LayoutChangeEvent) => void;
+  /** Cap the padded body; long-form screens use a narrower column. */
+  maxWidth?: number;
+  /** Accessible label for a back button above the heading, e.g. "Back to settings". */
+  back?: string;
 }
 
 export function Screen({
@@ -30,6 +35,8 @@ export function Screen({
   scroll = true,
   contentStyle,
   onBodyLayout,
+  maxWidth = 1480,
+  back,
 }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const chromeInset = useBottomChromeInset();
@@ -37,20 +44,16 @@ export function Screen({
   const compact = width < 600;
   const padding = compact ? 16 : 28;
 
-  const header =
-    title || right ? (
-      <View style={styles.header}>
-        <View style={styles.headerText}>
-          {title ? <Text variant={compact ? 'largeTitle' : 'display'}>{title}</Text> : null}
-          {subtitle ? (
-            <Text variant="body" tone="secondary" style={styles.subtitle}>
-              {subtitle}
-            </Text>
-          ) : null}
+  const header = (
+    <View style={styles.header}>
+      {back ? (
+        <View style={styles.back}>
+          <BackButton label={back} />
         </View>
-        {right ? <View style={styles.right}>{right}</View> : null}
-      </View>
-    ) : null;
+      ) : null}
+      <PageHeading title={title} subtitle={subtitle} right={right} />
+    </View>
+  );
 
   const body = (
     <View
@@ -58,7 +61,7 @@ export function Screen({
       style={[
         styles.body,
         !scroll && styles.bodyFill,
-        { paddingHorizontal: padding, paddingTop: insets.top + 18 },
+        { paddingHorizontal: padding, paddingTop: insets.top + 18, maxWidth },
       ]}
     >
       {header}
@@ -98,31 +101,17 @@ const styles = StyleSheet.create({
   },
   body: {
     width: '100%',
-    maxWidth: 1480,
     alignSelf: 'center',
     gap: 20,
+  },
+  header: {
+    gap: 10,
+  },
+  back: {
+    alignSelf: 'flex-start',
   },
   bodyFill: {
     flex: 1,
     minHeight: 0,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: 16,
-    marginBottom: 4,
-  },
-  headerText: {
-    flex: 1,
-    gap: 6,
-  },
-  subtitle: {
-    maxWidth: 680,
-  },
-  right: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
 });

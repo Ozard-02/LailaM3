@@ -8,10 +8,12 @@ import { Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native
 import type { FlatList } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Track } from '@/core/models';
+import { moveTrack } from '@/core/queue/move';
 import { useTrashAction } from '@/hooks/useTrashAction';
 import { usePlayerStore } from '@/stores/player';
 import { useUIStore } from '@/stores/ui';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Artwork } from '@/ui/Artwork';
 import { EmptyState } from '@/ui/EmptyState';
 import { IconButton } from '@/ui/IconButton';
@@ -46,15 +48,16 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 const UpNextPreview = memo(function UpNextPreview({ tracks }: { tracks: Track[] }) {
+  const theme = useTheme();
   if (!tracks.length) return null;
   return (
-    <View style={styles.upNext}>
+    <View style={[styles.upNext, { borderBottomColor: theme.colors.border }]}>
       <Text variant="label" tone="accent">
         Up next
       </Text>
       {tracks.slice(0, MAX_UP_NEXT_ROWS).map((track) => (
         <View key={track.id} style={styles.upNextRow}>
-          <Artwork coverArt={track.coverArt} size={34} radius={6} />
+          <Artwork coverArt={track.coverArt} size={34} radius={theme.radius.artwork} />
           <Text variant="caption" numberOfLines={1} style={styles.upNextText}>
             {track.title}
           </Text>
@@ -238,18 +241,19 @@ export const QueuePanel = memo(function QueuePanel({
     armedRef.current = false;
   }, []);
 
-  const moveBy = useCallback((delta: number) => {
+  const moveRow = useCallback((from: number, to: number) => {
     const state = usePlayerStore.getState();
-    const from = state.queueState.index;
-    const to = from + delta;
-    const currentQueue = state.queueState.queue;
-    if (to < 0 || to >= currentQueue.length) return;
-    const copy = [...currentQueue];
-    const [item] = copy.splice(from, 1);
-    if (!item) return;
-    copy.splice(to, 0, item);
-    state.reorder(copy);
+    const next = moveTrack(state.queueState.queue, from, to);
+    if (next) state.reorder(next);
   }, []);
+
+  const moveBy = useCallback(
+    (delta: number) => {
+      const state = usePlayerStore.getState();
+      moveRow(state.queueState.index, state.queueState.index + delta);
+    },
+    [moveRow],
+  );
 
   useEffect(() => {
     if (!open || Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -273,11 +277,12 @@ export const QueuePanel = memo(function QueuePanel({
         onDrag={requestDrag}
         onPlayNext={moveToUpNext}
         onTrash={trashAt}
+        onMove={moveRow}
         onDismissToast={hideToast}
         onLayout={onRowLayout}
       />
     ),
-    [hideToast, moveToUpNext, onRowLayout, requestDrag, trashAt],
+    [hideToast, moveRow, moveToUpNext, onRowLayout, requestDrag, trashAt],
   );
 
   const onContainerLayout = useCallback(
@@ -471,7 +476,7 @@ const styles = StyleSheet.create({
   dropHint: {
     minHeight: 26,
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: radius.pill,
     marginBottom: 6,
     alignItems: 'center',
     justifyContent: 'center',
@@ -480,7 +485,6 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
     marginBottom: 8,
   },
   upNextRow: {

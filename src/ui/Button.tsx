@@ -53,6 +53,7 @@ export function Button({
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: disabled || loading }}
       disabled={disabled || loading}
+      hitSlop={size === 'sm' ? 5 : undefined}
       onPress={onPress}
       style={[
         styles.base,

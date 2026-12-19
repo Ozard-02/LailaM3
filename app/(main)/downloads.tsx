@@ -1,7 +1,8 @@
-import { Download, HardDrive, Pause, Play, Trash2, WifiOff, X } from '@/ui/icons';
+import { Download, Pause, Play, Trash2, WifiOff, X } from '@/ui/icons';
 import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { DownloadEntry } from '@/core/offline';
+import { PageHeading } from '@/components/PageHeading';
 import { Screen } from '@/components/Screen';
 import { VirtualList } from '@/components/VirtualList';
 import { useBottomChromeInset } from '@/hooks/useBottomChromeInset';
@@ -10,7 +11,9 @@ import { useEffectiveOffline, useOfflineStore } from '@/stores/offline';
 import { useSettingsStore } from '@/stores/settings';
 import { usePlayerStore } from '@/stores/player';
 import { useFreeSpace } from '@/hooks/useFreeSpace';
+import { useOfflineDownloadPage } from '@/hooks/useOfflineLibrary';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Artwork } from '@/ui/Artwork';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
@@ -38,7 +41,7 @@ function ActiveDownloadRow({ entry }: { entry: DownloadEntry }) {
 
   return (
     <Surface style={styles.activeRow} bordered>
-      <Artwork coverArt={entry.track.coverArt} size={42} radius={7} />
+      <Artwork coverArt={entry.track.coverArt} size={42} radius={radius.artwork} />
       <View style={styles.activeText}>
         <Text variant="callout" numberOfLines={1} style={styles.strong}>
           {entry.track.title}
@@ -89,7 +92,9 @@ function ActiveDownloadRow({ entry }: { entry: DownloadEntry }) {
 
 export default function DownloadsScreen() {
   const theme = useTheme();
-  const index = useOfflineStore((state) => state.index);
+  const stats = useOfflineStore((state) => state.stats);
+  const hydrateError = useOfflineStore((state) => state.hydrateError);
+  const collectionMap = useOfflineStore((state) => state.collections);
   const offlineMode = useOfflineStore((state) => state.offlineMode);
   const networkOffline = useOfflineStore((state) => state.networkOffline);
   const effectiveOffline = useEffectiveOffline();
@@ -115,57 +120,43 @@ export default function DownloadsScreen() {
     }
   };
 
-  const collections = useMemo(() => Object.values(index.collections), [index.collections]);
-  const tracks = useMemo(() => Object.values(index.tracks), [index.tracks]);
-  const collectionTrackIds = useMemo(
-    () => new Set(collections.flatMap((collection) => collection.trackIds)),
-    [collections],
-  );
-  const looseTracks = useMemo(
-    () => tracks.filter((entry) => !collectionTrackIds.has(entry.track.id)),
-    [tracks, collectionTrackIds],
-  );
+  const collections = useMemo(() => Object.values(collectionMap), [collectionMap]);
+  const { items: looseTracks, hasMore, loading: pageLoading, loadMore } = useOfflineDownloadPage(true);
   const activeDownloads = useMemo(
     () => Object.values(downloads).filter((entry) => entry.status !== 'done'),
     [downloads],
   );
-  const total = useMemo(
-    () => tracks.reduce((sum, entry) => sum + entry.size, 0),
-    [tracks],
-  );
+  const total = stats.totalBytes;
   const chromeInset = useBottomChromeInset();
   const downloadItems = useMemo(
     () => buildDownloadItems({ active: activeDownloads, collections, tracks: looseTracks }),
     [activeDownloads, collections, looseTracks],
   );
 
-  return (
-    <Screen
-      title="Downloads"
-      subtitle="Original files, kept on this device."
-      scroll={false}
-      right={
-        <Button
-          label={
-            networkOffline
-              ? 'Offline · no network'
-              : offlineMode
-                ? 'Offline mode on'
-                : 'Offline mode off'
-          }
-          size="sm"
-          variant={effectiveOffline ? 'secondary' : 'ghost'}
-          icon={
-            <WifiOff
-              size={15}
-              color={effectiveOffline ? theme.colors.accent : theme.colors.textSecondary}
-            />
-          }
-          disabled={networkOffline}
-          onPress={() => setOfflineMode(!offlineMode)}
+  const offlineToggle = (
+    <Button
+      label={
+        networkOffline
+          ? 'Offline · no network'
+          : offlineMode
+            ? 'Offline mode on'
+            : 'Offline mode off'
+      }
+      size="sm"
+      variant={effectiveOffline ? 'secondary' : 'ghost'}
+      icon={
+        <WifiOff
+          size={15}
+          color={effectiveOffline ? theme.colors.accent : theme.colors.textSecondary}
         />
       }
-    >
+      disabled={networkOffline}
+      onPress={() => setOfflineMode(!offlineMode)}
+    />
+  );
+
+  return (
+    <Screen scroll={false}>
       <VirtualList
         style={styles.fill}
         data={downloadItems}
@@ -173,43 +164,72 @@ export default function DownloadsScreen() {
         getItemType={(item) => item.kind}
         contentContainerStyle={{ paddingBottom: chromeInset + 32 }}
         showsVerticalScrollIndicator={false}
+        onEndReached={hasMore ? loadMore : undefined}
+        onEndReachedThreshold={0.6}
         ListHeaderComponent={
           <View style={styles.headerStack}>
-            <Surface style={styles.summary} bordered>
-              <View style={[styles.summaryIcon, { backgroundColor: theme.colors.accentSoft }]}>
-                <HardDrive size={20} color={theme.colors.accent} />
+            <PageHeading
+              title="Downloads"
+              subtitle="Original files, kept on this device."
+              subtitleVariant="caption"
+              right={offlineToggle}
+            />
+            <Surface style={styles.statsCard} bordered>
+              <View style={styles.statsRow}>
+                <View style={styles.stat}>
+                  <Text variant="headline" numberOfLines={1}>
+                    {stats.trackCount}
+                  </Text>
+                  <Text variant="label" tone="tertiary">
+                    Tracks
+                  </Text>
+                </View>
+                <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
+                <View style={styles.stat}>
+                  <Text variant="headline" numberOfLines={1}>
+                    {formatBytes(total)}
+                  </Text>
+                  <Text variant="label" tone="tertiary">
+                    Used
+                  </Text>
+                </View>
+                {freeBytes !== null ? (
+                  <>
+                    <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
+                    <View style={styles.stat}>
+                      <Text variant="headline" numberOfLines={1}>
+                        {formatBytes(freeBytes)}
+                      </Text>
+                      <Text variant="label" tone="tertiary">
+                        Free
+                      </Text>
+                    </View>
+                  </>
+                ) : null}
               </View>
-              <View style={styles.summaryText}>
-                <Text variant="headline">
-                  {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-                </Text>
-                <Text variant="caption" tone="secondary">
-                  {formatBytes(total)} on this device
-                  {freeBytes !== null ? ` · ${formatBytes(freeBytes)} free` : ''}
-                  {effectiveOffline ? ' · downloads only' : ''}
-                </Text>
-                <Text variant="caption" tone="tertiary">
-                  New downloads:{' '}
+              <View style={styles.statsFooter}>
+                <Text variant="caption" tone="tertiary" style={styles.statsNote}>
+                  {effectiveOffline ? 'Downloads only · ' : ''}
                   {downloadQuality === 'original'
-                    ? 'original files'
+                    ? 'New downloads: original files'
                     : downloadQuality === 'opus'
-                      ? 'Opus 128 kbps'
-                      : 'MP3 192 kbps'}
+                      ? 'New downloads: Opus 128 kbps'
+                      : 'New downloads: MP3 192 kbps'}
                 </Text>
+                {stats.trackCount ? (
+                  <Button
+                    label="Clear all"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() =>
+                      void run(
+                        clearAll,
+                        'Could not clear all downloads. Close any playing file and try again.',
+                      )
+                    }
+                  />
+                ) : null}
               </View>
-              {tracks.length ? (
-                <Button
-                  label="Clear all"
-                  size="sm"
-                  variant="ghost"
-                  onPress={() =>
-                    void run(
-                      clearAll,
-                      'Could not clear all downloads. Close any playing file and try again.',
-                    )
-                  }
-                />
-              ) : null}
             </Surface>
 
             {offlineLimitBytes && total > offlineLimitBytes ? (
@@ -239,15 +259,25 @@ export default function DownloadsScreen() {
               Offline mode keeps Home and Library on downloaded music only. It is enabled
               automatically when the device has no network.
             </Text>
+            {hydrateError ? (
+              <ErrorNotice message="Local storage could not be opened. Downloaded music may be missing until the app restarts." />
+            ) : null}
             {actionError ? <ErrorNotice message={actionError} /> : null}
           </View>
+        }
+        ListFooterComponent={
+          pageLoading ? (
+            <Text variant="caption" tone="tertiary" style={styles.pageLoading}>
+              Loading…
+            </Text>
+          ) : null
         }
         renderItem={({ item }) => {
           switch (item.kind) {
             case 'section':
               return (
                 <View style={styles.sectionHeader}>
-                  <Text variant="headline">{item.title}</Text>
+                  <Text variant="title">{item.title}</Text>
                   {item.subtitle ? (
                     <Text variant="caption" tone="tertiary">
                       {item.subtitle}
@@ -266,7 +296,7 @@ export default function DownloadsScreen() {
                 <View style={styles.rowWrap}>
                   <Surface style={styles.collection} bordered>
                     {item.collection.coverArt ? (
-                      <Artwork coverArt={item.collection.coverArt} size={42} radius={7} />
+                      <Artwork coverArt={item.collection.coverArt} size={42} radius={radius.artwork} />
                     ) : (
                       <View
                         style={[
@@ -282,19 +312,9 @@ export default function DownloadsScreen() {
                         {item.collection.name}
                       </Text>
                       <Text variant="caption" tone="secondary">
-                        {item.collection.type} ·{' '}
-                        {
-                          item.collection.trackIds.filter((trackId) =>
-                            Boolean(index.tracks[trackId]),
-                          ).length
-                        }
-                        /{item.collection.trackIds.length} tracks ·{' '}
-                        {formatBytes(
-                          item.collection.trackIds.reduce(
-                            (sum, trackId) => sum + (index.tracks[trackId]?.size ?? 0),
-                            0,
-                          ),
-                        )}
+                        {item.collection.type} · {item.collection.downloadedCount}/
+                        {item.collection.trackCount} tracks ·{' '}
+                        {formatBytes(item.collection.totalBytes)}
                       </Text>
                     </View>
                     <IconButton
@@ -316,7 +336,7 @@ export default function DownloadsScreen() {
               return (
                 <View style={styles.rowWrap}>
                   <PressableScale style={styles.trackRow} haptic={false}>
-                    <Artwork coverArt={item.entry.track.coverArt} size={42} radius={7} />
+                    <Artwork coverArt={item.entry.track.coverArt} size={42} radius={radius.artwork} />
                     <View style={styles.trackText}>
                       <Text variant="callout" numberOfLines={1} style={styles.strong}>
                         {item.entry.track.title}
@@ -369,12 +389,32 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 16,
   },
-  summaryIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+  statsCard: {
+    gap: 12,
+    padding: 16,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 12,
+  },
+  stat: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  statDivider: {
+    width: 1,
+  },
+  statsFooter: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  statsNote: {
+    flex: 1,
+    minWidth: 0,
   },
   summaryText: {
     flex: 1,
@@ -382,6 +422,10 @@ const styles = StyleSheet.create({
   },
   fill: {
     flex: 1,
+  },
+  pageLoading: {
+    paddingVertical: 12,
+    textAlign: 'center',
   },
   headerStack: {
     gap: 16,
@@ -415,7 +459,7 @@ const styles = StyleSheet.create({
   collectionIcon: {
     width: 38,
     height: 38,
-    borderRadius: 10,
+    borderRadius: radius.artwork,
     alignItems: 'center',
     justifyContent: 'center',
   },

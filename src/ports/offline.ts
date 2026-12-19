@@ -1,4 +1,4 @@
-import type { OfflineTrack } from '@/core/offline';
+import type { OfflineCollection, OfflineTrack } from '@/core/offline';
 
 export interface DownloadedFile {
   uri: string;
@@ -50,4 +50,9 @@ export interface OfflineFiles {
   listManifests(): Promise<OfflineTrack[]>;
   removeManifest(trackId: string): Promise<void>;
   clearManifests(): Promise<void>;
+  /** Collection sidecars survive an offline-index write loss. */
+  saveCollectionManifest(collection: OfflineCollection): Promise<void>;
+  listCollectionManifests(): Promise<OfflineCollection[]>;
+  removeCollectionManifest(collectionId: string): Promise<void>;
+  clearCollectionManifests(): Promise<void>;
 }

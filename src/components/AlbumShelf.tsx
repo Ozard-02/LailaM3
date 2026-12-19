@@ -10,6 +10,7 @@ export interface AlbumShelfProps {
   cardWidth: number;
   gap: number;
   contentBottom: number;
+  ListHeaderComponent?: ReactElement | null;
   onEndReached?: () => void;
   ListEmptyComponent?: ReactElement | null;
   ListFooterComponent?: ReactElement | null;
@@ -24,6 +25,7 @@ export function AlbumShelf({
   cardWidth,
   gap,
   contentBottom,
+  ListHeaderComponent,
   onEndReached,
   ListEmptyComponent,
   ListFooterComponent,
@@ -67,6 +69,7 @@ export function AlbumShelf({
         </View>
       )}
       contentContainerStyle={{ paddingBottom: contentBottom }}
+      ListHeaderComponent={ListHeaderComponent}
       showsVerticalScrollIndicator={false}
       onEndReached={onEndReached}
       onEndReachedThreshold={0.4}

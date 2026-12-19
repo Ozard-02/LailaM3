@@ -1,14 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
-
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('https://music.example.com').fill('http://localhost:4545');
-  await page.getByPlaceholder('your username').fill('laila');
-  await page.getByPlaceholder('paste your API key').fill('test-key');
-  await page.getByRole('button', { name: 'Remember this server' }).click();
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Home' })).toBeVisible();
-}
+import { expect, login, test } from './support';
 
 test.describe('queue opening', () => {
   test('aligns the playing track at the top, including the last track @both @smoke', async ({

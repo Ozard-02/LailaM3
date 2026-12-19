@@ -18,7 +18,7 @@ export const ArtistRow = memo(function ArtistRow({ artist }: { artist: Artist })
       onPress={() => router.push(`/(main)/artist/${artist.id}` as never)}
       style={[styles.row, { borderBottomColor: theme.colors.border }]}
     >
-      <Artwork coverArt={artist.coverArt} size={48} radius={24} />
+      <Artwork coverArt={artist.coverArt} size={48} radius={theme.radius.pill} />
       <View style={styles.text}>
         <Text variant="callout" style={styles.name} numberOfLines={1}>
           {artist.name}

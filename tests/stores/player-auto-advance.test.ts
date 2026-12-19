@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig, Track } from '@/core/models';
-import { emptyOfflineIndex } from '@/core/offline';
 import { currentTrack, type QueueState } from '@/core/queue/reducer';
 import { useAuthStore } from '@/stores/auth';
 import { useOfflineStore } from '@/stores/offline';
@@ -85,7 +84,15 @@ beforeEach(() => {
   useAuthStore.setState({ server });
   useSettingsStore.setState({ continueWithRadio: false });
   useOfflineStore.setState({
-    index: emptyOfflineIndex(),
+    lookup: {},
+    covers: {},
+    collections: {},
+    stats: { trackCount: 0, totalBytes: 0, collectionCount: 0, coverCount: 0 },
+    hydrated: true,
+    hydrating: false,
+    hydrateError: null,
+    downloads: {},
+    active: 0,
     offlineMode: false,
     networkOffline: false,
   });

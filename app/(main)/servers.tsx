@@ -10,6 +10,7 @@ import { CELLULAR_NETWORK, type NetworkInfo } from '@/ports/network';
 import { networkMonitor, requestNetworkPermission } from '@/services/network';
 import { isServerUsable, useAuthStore } from '@/stores/auth';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorNotice } from '@/ui/ErrorNotice';
@@ -136,12 +137,20 @@ export default function ServersScreen() {
       title="Servers"
       subtitle="The same library can answer at more than one address."
       right={
-        <Button
-          label="Add server"
-          size="sm"
-          icon={<Plus size={15} color="#fff" />}
-          onPress={() => router.push('/login?add=1')}
-        />
+        <View style={styles.headerActions}>
+          <Button
+            label="Add multiple"
+            size="sm"
+            variant="secondary"
+            onPress={() => router.push('/multi-login?add=1')}
+          />
+          <Button
+            label="Add server"
+            size="sm"
+            icon={<Plus size={15} color="#fff" />}
+            onPress={() => router.push('/login?add=1')}
+          />
+        </View>
       }
     >
       <Surface style={styles.note} bordered>
@@ -282,6 +291,13 @@ export default function ServersScreen() {
 }
 
 const styles = StyleSheet.create({
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
   note: {
     padding: 16,
     gap: 6,
@@ -297,7 +313,7 @@ const styles = StyleSheet.create({
   mark: {
     width: 42,
     height: 42,
-    borderRadius: 12,
+    borderRadius: radius.artwork,
     alignItems: 'center',
     justifyContent: 'center',
   },

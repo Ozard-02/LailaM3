@@ -45,7 +45,7 @@ const styles = StyleSheet.create({
   },
   text: {
     gap: 2,
-    paddingTop: 10,
+    paddingTop: 8,
     paddingHorizontal: 2,
   },
   title: {

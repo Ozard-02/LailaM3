@@ -13,6 +13,7 @@ import { invalidatePlaylistQueries } from '@/services/query';
 import { useAuthStore } from '@/stores/auth';
 import { isOfflineNow, useOfflineStore } from '@/stores/offline';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Button } from '@/ui/Button';
 import { IconButton } from '@/ui/IconButton';
 import { Input } from '@/ui/Input';
@@ -122,7 +123,7 @@ export function AddToPlaylistSheet({
           if (favouriteOverride && !track.starred) {
             await star(server, track.id);
             const offline = useOfflineStore.getState();
-            if (!isOfflineNow() && offline.index.collections[FAVOURITES_COLLECTION.id]) {
+            if (!isOfflineNow() && offline.hasCollection(FAVOURITES_COLLECTION.id)) {
               offline.downloadTracks([track], FAVOURITES_COLLECTION, { append: true });
             }
           } else if (!favouriteOverride && track.starred) {
@@ -152,7 +153,7 @@ export function AddToPlaylistSheet({
             }
           }
           const offline = useOfflineStore.getState();
-          if (added.length > 0 && !isOfflineNow() && offline.index.collections[playlistId]) {
+          if (added.length > 0 && !isOfflineNow() && offline.hasCollection(playlistId)) {
             offline.downloadTracks(
               added,
               {
@@ -432,8 +433,8 @@ function PlaylistRow({
 const styles = StyleSheet.create({
   sheet: {
     maxHeight: '82%',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     paddingTop: 18,
     paddingHorizontal: 18,
@@ -458,14 +459,14 @@ const styles = StyleSheet.create({
     gap: 12,
     minHeight: 52,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: radius.card,
     paddingHorizontal: 12,
     marginBottom: 8,
   },
   check: {
     width: 20,
     height: 20,
-    borderRadius: 6,
+    borderRadius: radius.pill,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -487,7 +488,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     minHeight: 48,
-    borderRadius: 12,
+    borderRadius: radius.card,
     paddingHorizontal: 12,
     marginTop: 4,
   },

@@ -13,6 +13,7 @@ import { invalidatePlaylistQueries } from '@/services/query';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { BottomSheetModal } from '@/ui/BottomSheetModal';
 import { IconButton } from '@/ui/IconButton';
 import { PressableScale } from '@/ui/PressableScale';
@@ -220,8 +221,8 @@ function PlaylistRow({
 
 const styles = StyleSheet.create({
   sheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     paddingTop: 18,
     paddingHorizontal: 18,

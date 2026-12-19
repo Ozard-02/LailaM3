@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View, type ViewStyle } from 'react-native';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { PressableScale } from './PressableScale';
 
 export interface CardProps {
@@ -20,7 +21,7 @@ export function Card({ children, onPress, style, padded = true, accessibilityLab
         {
           backgroundColor: theme.colors.surface,
           borderColor: theme.colors.border,
-          borderRadius: theme.radius.md,
+          borderRadius: theme.radius.card,
           padding: padded ? theme.spacing.lg : 0,
         },
         style,
@@ -50,6 +51,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   pressable: {
-    borderRadius: 16,
+    borderRadius: radius.card,
   },
 });

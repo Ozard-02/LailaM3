@@ -24,7 +24,12 @@ export const AlbumCard = memo(function AlbumCard({
       onPress={() => router.push(`/(main)/album/${album.id}` as never)}
       style={[styles.base, width ? { width } : undefined]}
     >
-      <Artwork coverArt={album.coverArt} size={width ?? 160} radius={theme.radius.artwork} style={styles.art} />
+      <Artwork
+        coverArt={album.coverArt}
+        size={width ?? 160}
+        radius={theme.radius.artwork}
+        style={styles.art}
+      />
       <View style={styles.text}>
         <Text variant="callout" numberOfLines={1} style={styles.title}>
           {album.name}
@@ -39,7 +44,7 @@ export const AlbumCard = memo(function AlbumCard({
 
 const styles = StyleSheet.create({
   base: {
-    gap: 10,
+    gap: 8,
     flex: 1,
   },
   art: {

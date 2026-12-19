@@ -1,7 +1,8 @@
 import type { ServerConfig } from '@/core/models';
 import { fetchExcludedSongIds } from '@/core/exclusions';
+import { serverKey } from '@/core/queryKeys';
 import { logger } from '@/core/utils/logger';
-import { appStore } from './appStorage';
+import { exclusionsRepository } from './exclusionsRepository';
 
 interface CachedExclusions {
   ids: Set<string>;
@@ -13,31 +14,16 @@ const memory = new Map<string, CachedExclusions>();
 const DEFAULT_TTL_MS = 5 * 60_000;
 
 function keyFor(config: ServerConfig): string {
-  return `laila.exclusions:${config.url}|${config.username}`;
+  return serverKey(config);
 }
 
 async function readStored(config: ServerConfig): Promise<CachedExclusions | null> {
   try {
-    const raw = await appStore.get(keyFor(config));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      // Legacy shape: a bare id array. Force a refresh on the next ensure.
-      return { ids: new Set(parsed.filter((id): id is string => typeof id === 'string')), at: 0 };
-    }
-    if (parsed && typeof parsed === 'object') {
-      const value = parsed as { ids?: unknown; at?: unknown };
-      if (Array.isArray(value.ids)) {
-        return {
-          ids: new Set(value.ids.filter((id): id is string => typeof id === 'string')),
-          at: typeof value.at === 'number' ? value.at : 0,
-        };
-      }
-    }
+    return await exclusionsRepository.load(keyFor(config));
   } catch (error) {
     logger.warn('Could not read exclusion cache', { error });
+    return null;
   }
-  return null;
 }
 
 export async function getExcludedSongIds(config: ServerConfig): Promise<Set<string>> {
@@ -94,7 +80,7 @@ export async function refreshExcludedSongIds(
   const entry: CachedExclusions = { ids, at: Date.now() };
   memory.set(key, entry);
   try {
-    await appStore.set(key, JSON.stringify({ ids: [...ids], at: entry.at }));
+    await exclusionsRepository.save(key, ids, entry.at);
   } catch (error) {
     logger.warn('Could not write exclusion cache', { error });
   }
@@ -106,7 +92,7 @@ export function invalidateExclusions(config: ServerConfig): void {
   // Force the next ensure to refresh even if the disk removal is still in
   // flight; an empty entry with at=0 is never treated as fresh.
   memory.set(key, { ids: new Set(), at: 0 });
-  void appStore.remove(key).catch((error) => {
+  void exclusionsRepository.clear(key).catch((error) => {
     logger.warn('Could not clear exclusion cache', { error });
   });
 }

@@ -10,6 +10,7 @@ import { useOfflineStore } from '@/stores/offline';
 import { usePlayerStore } from '@/stores/player';
 import { useSettingsStore, type SwipeAction } from '@/stores/settings';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Artwork } from '@/ui/Artwork';
 import { IconButton } from '@/ui/IconButton';
 import { PressableScale } from '@/ui/PressableScale';
@@ -86,27 +87,30 @@ export function TrackRow({
     onRight: swipeLeft,
   });
 
+  // Filled swipe actions need pairs that clear WCAG AA in both themes:
+  // accentSolid + white (>= 5:1), warning + dark ink (>= 5.8:1). Using the
+  // bright accent/warning tokens with white text fails (3.8:1 and 1.4:1).
   const leftConfig =
     swipeRightAction === 'playNext'
-      ? { label: 'Add to next', icon: ListStart, color: theme.colors.accent }
+      ? { label: 'Add to next', icon: ListStart, color: theme.colors.accentSolid, ink: '#FFFFFF' }
       : swipeRightAction === 'addToQueue'
-        ? { label: 'Queue', icon: ListPlus, color: theme.colors.accent }
+        ? { label: 'Queue', icon: ListPlus, color: theme.colors.accentSolid, ink: '#FFFFFF' }
         : swipeRightAction === 'download'
-          ? { label: 'Download', icon: Download, color: theme.colors.warning }
+          ? { label: 'Download', icon: Download, color: theme.colors.warning, ink: '#111113' }
           : null;
 
   const rightConfig =
     swipeLeftAction === 'playNext'
-      ? { label: 'Add to next', icon: ListStart, color: theme.colors.accent }
+      ? { label: 'Add to next', icon: ListStart, color: theme.colors.accentSolid, ink: '#FFFFFF' }
       : swipeLeftAction === 'addToQueue'
-        ? { label: 'Queue', icon: ListPlus, color: theme.colors.accent }
+        ? { label: 'Queue', icon: ListPlus, color: theme.colors.accentSolid, ink: '#FFFFFF' }
         : swipeLeftAction === 'download'
-          ? { label: 'Download', icon: Download, color: theme.colors.warning }
+          ? { label: 'Download', icon: Download, color: theme.colors.warning, ink: '#111113' }
           : null;
 
   return (
     <GestureDetector gesture={gesture}>
-      <View style={[styles.swipeContainer, { borderRadius: theme.radius.sm }]}>
+      <View style={[styles.swipeContainer, { borderRadius: theme.radius.card }]}>
         {leftConfig ? (
           <Animated.View
             style={[
@@ -116,8 +120,11 @@ export function TrackRow({
               leftOpacity,
             ]}
           >
-            <leftConfig.icon size={18} color="#fff" />
-            <Text variant="caption" tone="inverse" style={styles.actionLabel}>
+            <leftConfig.icon size={18} color={leftConfig.ink} />
+            <Text
+              variant="caption"
+              style={[styles.actionLabel, { color: leftConfig.ink }]}
+            >
               {leftConfig.label}
             </Text>
           </Animated.View>
@@ -131,10 +138,13 @@ export function TrackRow({
               rightOpacity,
             ]}
           >
-            <Text variant="caption" tone="inverse" style={styles.actionLabel}>
+            <Text
+              variant="caption"
+              style={[styles.actionLabel, { color: rightConfig.ink }]}
+            >
               {rightConfig.label}
             </Text>
-            <rightConfig.icon size={18} color="#fff" />
+            <rightConfig.icon size={18} color={rightConfig.ink} />
           </Animated.View>
         ) : null}
 
@@ -142,7 +152,7 @@ export function TrackRow({
           style={[
             {
               backgroundColor: isCurrent ? theme.colors.accentSoft : theme.colors.background,
-              borderRadius: theme.radius.sm,
+              borderRadius: theme.radius.card,
             },
             contentStyle,
           ]}
@@ -223,7 +233,13 @@ export function TrackRow({
               </View>
             ) : null}
 
-            {showArtwork ? <Artwork coverArt={track.coverArt} size={42} radius={7} /> : null}
+            {showArtwork ? (
+              <Artwork
+                coverArt={track.coverArt}
+                size={42}
+                radius={theme.radius.artwork}
+              />
+            ) : null}
 
             <View style={styles.text}>
               <Text
@@ -325,7 +341,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     marginHorizontal: 3,
-    borderRadius: 6,
+    borderRadius: radius.pill,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

@@ -1,14 +1,8 @@
 import { useRouter } from 'expo-router';
 import {
-  Cast,
   ListMusic,
   Pause,
   Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
 } from '@/ui/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -20,7 +14,7 @@ import Animated, {
   withSpring,
   type SharedValue,
 } from 'react-native-reanimated';
-import { CompactPlaybackProgress, PlaybackProgress } from '@/components/PlaybackProgress';
+import { CompactPlaybackProgress } from '@/components/PlaybackProgress';
 import { MarqueeText } from '@/components/MarqueeText';
 import { currentTrack as selectCurrentTrack, queueReducer } from '@/core/queue/reducer';
 import { useCurrentTrack, usePlayerStore } from '@/stores/player';
@@ -34,7 +28,6 @@ import { Text } from '@/ui/Text';
 import { chromeRadii, motion } from '@/theme/tokens';
 
 export interface NowPlayingBarProps {
-  compact?: boolean;
   large?: boolean;
   offsetBottom?: number;
   onOpenPlayer?: () => void;
@@ -49,7 +42,6 @@ export interface NowPlayingBarProps {
 }
 
 export function NowPlayingBar({
-  compact = false,
   large = false,
   offsetBottom = 0,
   onOpenPlayer,
@@ -66,13 +58,9 @@ export function NowPlayingBar({
   const chromeRadius = useSettingsStore((state) => state.chromeRadius);
   const track = useCurrentTrack();
   const status = usePlayerStore((state) => state.status);
-  const repeat = usePlayerStore((state) => state.queueState.repeat);
-  const shuffle = usePlayerStore((state) => state.queueState.shuffle);
   const toggle = usePlayerStore((state) => state.toggle);
   const next = usePlayerStore((state) => state.next);
   const previous = usePlayerStore((state) => state.previous);
-  const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
-  const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const queueCount = usePlayerStore((state) => state.queueState.queue.length);
   const pause = usePlayerStore((state) => state.pause);
   const hidden = useUIStore((state) => state.miniPlayerHidden);
@@ -260,155 +248,82 @@ export function NowPlayingBar({
   }, [track?.id, status, setHidden]);
 
   if (!track) return null;
-  if (compact && hidden) return null;
+  if (hidden) return null;
 
   const isPlaying = status === 'playing';
 
-  if (compact) {
-    const artSize = large ? 52 : 42;
-    const playSize = large ? 46 : 40;
-    const queueSize = large ? 40 : 38;
-    const iconSize = large ? 22 : 20;
-    return (
-      <View style={[styles.compactWrap, { bottom: offsetBottom + 10 }]}>
-        <GestureDetector gesture={swipe}>
-          <Animated.View style={swipeStyle}>
-            <View
-              style={[
-                styles.compact,
-                large && styles.compactLarge,
-                {
-                  backgroundColor: theme.colors.elevated,
-                  borderColor: theme.colors.border,
-                  borderRadius: chromeRadii[chromeRadius],
-                },
-              ]}
-            >
-              <PressableScale
-                accessibilityRole="button"
-                accessibilityLabel={`Now playing: ${track.title}. Tap for player, swipe left or right for previous or next, swipe down to stop`}
-                onPress={openFromPress}
-                containerStyle={styles.compactMain}
-                style={styles.compactMainInner}
-              >
-                <Animated.View style={compactFadeStyle}>
-                  <Artwork coverArt={track.coverArt} size={artSize} radius={large ? 12 : 10} />
-                </Animated.View>
-                <Animated.View style={[styles.compactText, compactFadeStyle]}>
-                  <MarqueeText
-                    variant={large ? 'headline' : 'callout'}
-                    style={styles.strong}
-                    paused={paused}
-                  >
-                    {track.title}
-                  </MarqueeText>
-                  <Text variant="caption" tone="secondary" numberOfLines={1}>
-                    {track.artist ?? 'Unknown artist'}
-                  </Text>
-                </Animated.View>
-              </PressableScale>
-              <Animated.View style={compactFadeStyle}>
-                <IconButton
-                  label={isPlaying ? 'Pause' : 'Play'}
-                  size={playSize}
-                  onPress={() => void toggle()}
-                >
-                  {isPlaying ? (
-                    <Pause size={iconSize} color={theme.colors.text} fill={theme.colors.text} />
-                  ) : (
-                    <Play size={iconSize} color={theme.colors.text} fill={theme.colors.text} />
-                  )}
-                </IconButton>
-              </Animated.View>
-              <IconButton
-                label={`Open queue (${queueCount} tracks)`}
-                size={queueSize}
-                onPress={() => router.push('/queue')}
-              >
-                <ListMusic size={iconSize - 2} color={theme.colors.textSecondary} />
-              </IconButton>
-              <CompactPlaybackProgress />
-            </View>
-            <View style={[styles.grabber, { backgroundColor: theme.colors.textTertiary }]} />
-          </Animated.View>
-        </GestureDetector>
-      </View>
-    );
-  }
-
+  const artSize = large ? 52 : 42;
+  const playSize = large ? 46 : 40;
+  const queueSize = large ? 40 : 38;
+  const iconSize = large ? 22 : 20;
   return (
-    <View
-      style={[
-        styles.bar,
-        {
-          backgroundColor: theme.colors.surface,
-          borderTopColor: theme.colors.border,
-        },
-      ]}
-    >
-      <PressableScale
-        accessibilityRole="button"
-        accessibilityLabel={`Now playing: ${track.title}. Tap for player, swipe left or right for previous or next, swipe down to stop`}
-        onPress={openPlayer}
-        style={styles.now}
-      >
-        <Artwork coverArt={track.coverArt} size={56} radius={10} />
-        <View style={styles.nowText}>
-          <MarqueeText variant="headline" paused={paused}>
-            {track.title}
-          </MarqueeText>
-          <Text variant="caption" tone="secondary" numberOfLines={1}>
-            {track.artist ?? 'Unknown artist'}
-            {track.album ? ` — ${track.album}` : ''}
-          </Text>
-        </View>
-      </PressableScale>
-
-      <View style={styles.center}>
-        <View style={styles.controls}>
-          <IconButton label="Shuffle" size={36} selected={shuffle} onPress={toggleShuffle}>
-            <Shuffle
-              size={16}
-              color={shuffle ? theme.colors.accent : theme.colors.textSecondary}
-            />
-          </IconButton>
-          <IconButton label="Previous track" size={36} onPress={() => void previous()}>
-            <SkipBack size={18} color={theme.colors.text} fill={theme.colors.text} />
-          </IconButton>
-          <IconButton
-            label={isPlaying ? 'Pause' : 'Play'}
-            size={44}
-            variant="soft"
-            onPress={() => void toggle()}
+    <View testID="mini-player" style={[styles.compactWrap, { bottom: offsetBottom + 10 }]}>
+      <GestureDetector gesture={swipe}>
+        <Animated.View style={swipeStyle}>
+          <View
+            testID="mini-player-pill"
+            style={[
+              styles.compact,
+              large && styles.compactLarge,
+              {
+                backgroundColor: theme.colors.elevated,
+                borderColor: theme.colors.border,
+                borderRadius: chromeRadii[chromeRadius],
+              },
+            ]}
           >
-            {isPlaying ? (
-              <Pause size={20} color={theme.colors.text} fill={theme.colors.text} />
-            ) : (
-              <Play size={20} color={theme.colors.text} fill={theme.colors.text} />
-            )}
-          </IconButton>
-          <IconButton label="Next track" size={36} onPress={() => void next()}>
-            <SkipForward size={18} color={theme.colors.text} fill={theme.colors.text} />
-          </IconButton>
-          <IconButton label="Repeat mode" size={36} selected={repeat !== 'off'} onPress={cycleRepeat}>
-            {repeat === 'one' ? (
-              <Repeat1 size={16} color={theme.colors.accent} />
-            ) : (
-              <Repeat size={16} color={repeat === 'all' ? theme.colors.accent : theme.colors.textSecondary} />
-            )}
-          </IconButton>
-        </View>
-        <PlaybackProgress label="Playback position" layout="inline" />
-      </View>
-
-      <View style={styles.right}>
-        <IconButton label="Devices" size={40} onPress={() => router.push('/devices')}>
-          <Cast size={19} color={theme.colors.textSecondary} />
-        </IconButton>
-        <IconButton label={`Open queue (${queueCount} tracks)`} size={40} onPress={() => router.push('/queue')}>
-          <ListMusic size={19} color={theme.colors.textSecondary} />
-        </IconButton>
-      </View>
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={`Now playing: ${track.title}. Tap for player, swipe left or right for previous or next, swipe down to stop`}
+              onPress={openFromPress}
+              containerStyle={styles.compactMain}
+              style={styles.compactMainInner}
+            >
+              <Animated.View style={compactFadeStyle}>
+                <Artwork
+                  coverArt={track.coverArt}
+                  size={artSize}
+                  radius={theme.radius.artwork}
+                />
+              </Animated.View>
+              <Animated.View style={[styles.compactText, compactFadeStyle]}>
+                <MarqueeText
+                  variant={large ? 'headline' : 'callout'}
+                  style={styles.strong}
+                  paused={paused}
+                >
+                  {track.title}
+                </MarqueeText>
+                <Text variant="caption" tone="secondary" numberOfLines={1}>
+                  {track.artist ?? 'Unknown artist'}
+                </Text>
+              </Animated.View>
+            </PressableScale>
+            <Animated.View style={compactFadeStyle}>
+              <IconButton
+                label={isPlaying ? 'Pause' : 'Play'}
+                size={playSize}
+                onPress={() => void toggle()}
+              >
+                {isPlaying ? (
+                  <Pause size={iconSize} color={theme.colors.text} fill={theme.colors.text} />
+                ) : (
+                  <Play size={iconSize} color={theme.colors.text} fill={theme.colors.text} />
+                )}
+              </IconButton>
+            </Animated.View>
+            <IconButton
+              label={`Open queue (${queueCount} tracks)`}
+              size={queueSize}
+              onPress={() => router.push('/queue')}
+            >
+              <ListMusic size={iconSize - 2} color={theme.colors.textSecondary} />
+            </IconButton>
+            <CompactPlaybackProgress paused={paused} />
+          </View>
+          <View style={[styles.grabber, { backgroundColor: theme.colors.textTertiary }]} />
+        </Animated.View>
+      </GestureDetector>
     </View>
   );
 }
@@ -464,41 +379,5 @@ const styles = StyleSheet.create({
   },
   strong: {
     fontWeight: '700',
-  },
-  bar: {
-    height: 88,
-    borderTopWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    gap: 18,
-  },
-  now: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    width: 280,
-  },
-  nowText: {
-    flex: 1,
-    minWidth: 0,
-  },
-  center: {
-    flex: 1,
-    maxWidth: 560,
-    gap: 4,
-  },
-  controls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  right: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    width: 120,
-    gap: 4,
   },
 });

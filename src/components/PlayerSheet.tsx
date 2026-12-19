@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
 import { Pause, Play } from '@/ui/icons';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -14,6 +14,7 @@ import Animated, {
 import { MarqueeText } from '@/components/MarqueeText';
 import { useCurrentTrack, usePlayerStore } from '@/stores/player';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { Artwork } from '@/ui/Artwork';
 import { PressableScale } from '@/ui/PressableScale';
 import { IconButton } from '@/ui/IconButton';
@@ -54,6 +55,9 @@ export function PlayerSheet({
 }) {
   const theme = useTheme();
   const router = useRouter();
+  const pathname = usePathname();
+  const overlayRoute =
+    pathname === '/devices' || pathname === '/lyrics' || pathname === '/queue';
   const { width, height } = useWindowDimensions();
   // Split/wide layouts place the cover beside the info column. The swipe
   // must stay inside the artwork stage there (see `artStyle`).
@@ -65,38 +69,75 @@ export function PlayerSheet({
   // React state only for pointer events; visuals follow queueProgress on the
   // UI thread so the overlay and the queue sheet swap in the same frame.
   const [queueOpen, setQueueOpen] = useState(false);
+  const queueOpenRef = useRef(false);
+  // State sync from the UI thread and PlayerScreen: ignore no-op calls so the
+  // close-start reaction never commits React when the queue is already shut.
+  const syncQueueOpen = useCallback((next: boolean) => {
+    if (queueOpenRef.current === next) return;
+    queueOpenRef.current = next;
+    setQueueOpen(next);
+  }, []);
   const [settledAtOne, setSettledAtOne] = useState(false);
   const queueProgress = useSharedValue(0);
+  // Opacity fades run on their own fixed 140 ms clock (as in the original
+  // reverse-morph fix) instead of being multiplied by every spring frame.
+  // The spring then drives only the position/scale travel, so the close stays
+  // as smooth as the open and the heavy player subtree does not fade in lockstep
+  // with the spring's fast initial velocity.
+  const detailsOn = useSharedValue(false);
+  const detailsOpacity = useSharedValue(0);
+  const surfaceVisible = useSharedValue(false);
+  const surfaceOpacity = useSharedValue(0);
+  const scrimVisible = useSharedValue(false);
+  const scrimOpacity = useSharedValue(0);
 
   const wasSettled = useSharedValue(false);
-  const wasParked = useSharedValue(true);
   const sheetRef = useRef<ComponentRef<typeof View>>(null);
   const pendingRoute = useRef<string | null>(null);
 
-  useWebDialog(open, sheetRef, '[aria-label="Close player"]');
+  // A root modal route above the sheet owns focus and Escape while it is open;
+  // the web dialog trap must not hold focus inside the player underneath it.
+  useWebDialog(open && !overlayRoute, sheetRef, '[aria-label="Close player"]');
 
-  // Only the two rest points drive React state. Every visual value below is a
-  // pure function of `progress`, so the close retraces the open exactly and
-  // there is no second animation to keep in sync.
+  // Only the open rest point drives React state on the UI thread. Parking is
+  // handled in one React commit when `open` flips false (below), so the close
+  // no longer fires a second JS update at the exact end of the spring.
   useAnimatedReaction(
     () => progress.get(),
     (p) => {
-      if (p <= 0.001) {
-        // Parked is the single source of truth for "not interactive": always
-        // reset, even if a close path skipped the settle flag. A stale `true`
-        // here leaves an invisible full-screen overlay on top of the app, and
-        // taps meant for the pill or the tabs hit play/pause instead.
-        if (!wasParked.get()) {
-          wasParked.set(true);
-          runOnJS(setSettledAtOne)(false);
+      if (p >= 0.995) {
+        if (!wasSettled.get()) {
+          wasSettled.set(true);
+          runOnJS(setSettledAtOne)(true);
         }
+      } else if (wasSettled.get()) {
         wasSettled.set(false);
-        return;
       }
-      wasParked.set(false);
-      if (p >= 0.995 && !wasSettled.get()) {
-        wasSettled.set(true);
-        runOnJS(setSettledAtOne)(true);
+
+      const surfaceNow = p > 0.02;
+      if (surfaceNow !== surfaceVisible.get()) {
+        surfaceVisible.set(surfaceNow);
+        surfaceOpacity.set(withTiming(surfaceNow ? 1 : 0, { duration: 140 }));
+      }
+      const scrimNow = p > 0.04;
+      if (scrimNow !== scrimVisible.get()) {
+        scrimVisible.set(scrimNow);
+        scrimOpacity.set(withTiming(scrimNow ? 1 : 0, { duration: 140 }));
+      }
+      const nextDetails = p > 0.55;
+      if (nextDetails !== detailsOn.get()) {
+        detailsOn.set(nextDetails);
+        detailsOpacity.set(withTiming(nextDetails ? 1 : 0, { duration: 140 }));
+      }
+      if (p >= 0.995) {
+        surfaceOpacity.set(1);
+        scrimOpacity.set(1);
+        detailsOpacity.set(1);
+      }
+      if (p <= 0.001) {
+        surfaceOpacity.set(0);
+        scrimOpacity.set(0);
+        detailsOpacity.set(0);
       }
     },
   );
@@ -120,9 +161,11 @@ export function PlayerSheet({
   const pillWidth = width - origin.left - origin.right;
   const pillRight = origin.left + pillWidth;
   const largePill = origin.height >= 68;
+  const compactGap = largePill ? 12 : 10;
+  const compactPadding = largePill ? 10 : 8;
   const compactArtSize = largePill ? 52 : 42;
   const compactArt = {
-    x: origin.left + 9,
+    x: origin.left + compactPadding + 1,
     y: origin.top + (origin.height - compactArtSize) / 2,
     width: compactArtSize,
     height: compactArtSize,
@@ -130,14 +173,26 @@ export function PlayerSheet({
   const compactPlaySize = largePill ? 46 : 40;
   const compactQueueSize = largePill ? 40 : 38;
   const compactPlay = {
-    cx: pillRight - (4 + compactQueueSize + 10 + compactPlaySize / 2),
+    // Border (1) + right padding (4) + queue button + gap + half the play
+    // button, measured from the pill's right edge.
+    cx: pillRight - (1 + 4 + compactQueueSize + compactGap + compactPlaySize / 2),
     cy: origin.top + origin.height / 2,
     size: compactPlaySize,
   };
+  const compactTitleX = compactArt.x + compactArt.width + 10;
+  const compactTextHeight = largePill ? 40 : 38;
   const compactTitle = {
-    x: compactArt.x + compactArt.width + 10,
-    y: origin.top + 10,
-    width: compactPlay.cx - 30 - (compactArt.x + compactArt.width + 10),
+    x: compactTitleX,
+    y:
+      origin.top +
+      1 +
+      compactPadding +
+      Math.max(0, (compactArtSize - compactTextHeight) / 2),
+    width:
+      compactPlay.cx -
+      compactPlaySize / 2 -
+      compactGap -
+      compactTitleX,
   };
 
   const pillCx = origin.left + pillWidth / 2;
@@ -154,7 +209,7 @@ export function PlayerSheet({
   const backgroundStyle = useAnimatedStyle(() => {
     const p = Math.max(0, Math.min(1, progress.get()));
     return {
-      opacity: range(p, 0.02, 0.1),
+      opacity: surfaceOpacity.get(),
       transform: [
         { translateX: (pillCx - width / 2) * (1 - p) },
         { translateY: (pillCy - height / 2) * (1 - p) },
@@ -166,18 +221,12 @@ export function PlayerSheet({
 
   const backgroundSquareStyle = useAnimatedStyle(() => {
     const p = Math.max(0, Math.min(1, progress.get()));
-    return { opacity: range(p, 0.02, 0.1) * range(p, 0.88, 1) };
+    return { opacity: surfaceOpacity.get() * range(p, 0.88, 1) };
   });
 
-  const scrimStyle = useAnimatedStyle(() => {
-    const p = Math.max(0, Math.min(1, progress.get()));
-    return { opacity: 0.55 * range(p, 0.04, 0.15) };
-  });
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.get() }));
 
-  const expandedStyle = useAnimatedStyle(() => {
-    const p = Math.max(0, Math.min(1, progress.get()));
-    return { opacity: range(p, 0.55, 0.85) };
-  });
+  const expandedStyle = useAnimatedStyle(() => ({ opacity: detailsOpacity.get() }));
 
   const art = rects.art;
   const play = rects.play;
@@ -234,11 +283,15 @@ export function PlayerSheet({
         queueProgress.set(0);
         // A close can catch a committed cover swipe mid-return. Ease the
         // residual offset out instead of teleporting the artwork sideways.
-        artSwipeX.set(theme.reduceMotion ? 0 : withTiming(0, { duration: 150 }));
-        // No React commit at the start of the close: `settledAtOne` flips once
-        // the overlay is parked, in the reaction above. The only state that
-        // must go now is the queue sheet, which is not on the close path.
-        runOnJS(setQueueOpen)(false);
+        // Skip the timing entirely when the cover is already at rest so no
+        // extra UI-thread animation runs during the close.
+        if (artSwipeX.get() !== 0) {
+          artSwipeX.set(theme.reduceMotion ? 0 : withTiming(0, { duration: 150 }));
+        }
+        // No React commit during the close: the queue sync is a no-op unless
+        // the queue was actually open, and `settledAtOne` resets with the
+        // single parked commit when `open` flips false.
+        runOnJS(syncQueueOpen)(false);
       } else if (p >= 0.995) {
         closeStarted.set(false);
       }
@@ -370,10 +423,22 @@ export function PlayerSheet({
 
   const openLibrary = useCallback(
     (href: string) => {
+      if (href === '/devices') {
+        // Devices opens over the still-open player, like lyrics; closing it
+        // returns to the player instead of the mini bar.
+        router.push(href as never);
+        return;
+      }
       navigateAfterClose(href);
     },
-    [navigateAfterClose],
+    [navigateAfterClose, router],
   );
+
+  // Reset the settle flag in the same render that handles `open=false`; if it
+  // stayed true while parked, the invisible overlay would keep capturing taps.
+  // This replaces the old runOnJS reset at progress <= 0.001 and avoids a
+  // second React commit at the end of the closing animation.
+  if (!open && settledAtOne) setSettledAtOne(false);
 
   const isPlaying = status === 'playing';
   const wide = width >= 900;
@@ -390,7 +455,7 @@ export function PlayerSheet({
         key={current.coverArt ?? current.id}
         coverArt={current.coverArt}
         size={artSize}
-        radius={10}
+        radius={theme.radius.artwork}
       />
     </PressableScale>
   );
@@ -408,7 +473,10 @@ export function PlayerSheet({
       aria-modal={open || undefined}
       role={open ? 'dialog' : undefined}
     >
-      <Animated.View pointerEvents="none" style={[styles.scrim, scrimStyle]} />
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.scrim, { backgroundColor: theme.colors.scrim }, scrimStyle]}
+      />
 
       <Animated.View
         testID="player-surface"
@@ -437,7 +505,7 @@ export function PlayerSheet({
           reducedEffects={false}
           settled={settledAtOne}
           onSharedRect={onSharedRect}
-          onQueueOpenChange={setQueueOpen}
+          onQueueOpenChange={syncQueueOpen}
         />
       </Animated.View>
 
@@ -525,7 +593,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#000',
   },
   background: {
     position: 'absolute',
@@ -546,7 +613,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     overflow: 'hidden',
-    borderRadius: 10,
+    borderRadius: radius.artwork,
   },
   artSlide: {
     width: '100%',

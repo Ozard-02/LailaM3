@@ -8,6 +8,7 @@ beforeEach(() => {
     searchDeep: false,
     librarySearch: '',
     libraryTab: 'albums',
+    libraryMix: null,
     libraryScroll: {},
     playlistFilters: {},
     recentSearches: [],
@@ -52,5 +53,13 @@ describe('browse state', () => {
       offset: 640,
       columns: 4,
     });
+  });
+
+  it('stores the selected mix filter', () => {
+    const store = useBrowseStore.getState();
+    store.setLibraryMix('morning');
+    expect(useBrowseStore.getState().libraryMix).toBe('morning');
+    store.setLibraryMix(null);
+    expect(useBrowseStore.getState().libraryMix).toBeNull();
   });
 });

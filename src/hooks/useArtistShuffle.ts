@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Artist, ServerConfig, Track } from '@/core/models';
 import { filterExcludedSongs } from '@/core/exclusions';
-import { downloadedTracks } from '@/core/offline';
 import { shuffled } from '@/core/queue/reducer';
 import { getAlbum, getArtist, getTopSongs } from '@/core/subsonic/client';
 import { queryKeys, serverKey } from '@/core/queryKeys';
@@ -9,7 +8,8 @@ import { logger } from '@/core/utils/logger';
 import { loadShuffleExclusions } from '@/services/exclusions';
 import { queryClient } from '@/services/query';
 import { useAuthStore } from '@/stores/auth';
-import { isOfflineNow, useOfflineStore } from '@/stores/offline';
+import { isOfflineNow } from '@/stores/offline';
+import { offlineRepository } from '@/services/offlineRepository';
 import { usePlayerStore } from '@/stores/player';
 import { useUIStore } from '@/stores/ui';
 
@@ -49,12 +49,8 @@ async function fetchArtistTracks(
   return [...byId.values()];
 }
 
-function offlineArtistTracks(artist: Artist): Track[] {
-  return downloadedTracks(useOfflineStore.getState().index).filter(
-    (track) =>
-      track.artistId === artist.id ||
-      (track.artist && track.artist === artist.name),
-  );
+async function offlineArtistTracks(artist: Artist): Promise<Track[]> {
+  return offlineRepository.listTracksByArtist(artist.id, artist.name);
 }
 
 /**
@@ -78,7 +74,7 @@ export function useArtistShuffle() {
       setError(null);
       try {
         if (isOfflineNow()) {
-          const tracks = offlineArtistTracks(artist);
+          const tracks = await offlineArtistTracks(artist);
           if (tracks.length === 0) {
             setError('No downloaded tracks for this artist.');
             return;

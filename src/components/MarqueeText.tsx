@@ -125,6 +125,8 @@ export function MarqueeText({
             style={[style, styles.text, { width: textWidth, marginLeft: GAP }]}
             numberOfLines={1}
             accessible={false}
+            aria-hidden
+            accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
           >
             {children}
@@ -138,6 +140,8 @@ export function MarqueeText({
         style={styles.measure}
         pointerEvents="none"
         accessible={false}
+        aria-hidden
+        accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
         <Text

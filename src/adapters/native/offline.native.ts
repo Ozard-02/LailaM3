@@ -1,7 +1,7 @@
 import { Directory, DownloadTask, File, Paths } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { md5 } from 'js-md5';
-import type { OfflineTrack } from '@/core/offline';
+import type { OfflineCollection, OfflineTrack } from '@/core/offline';
 import type {
   DownloadedFile,
   LocalOfflineFile,
@@ -25,6 +25,7 @@ const MANIFEST_BATCH = 32;
 const downloads = new Directory(Paths.document, 'laila-downloads');
 const covers = new Directory(Paths.document, 'laila-covers');
 const manifests = new Directory(downloads, 'manifests');
+const collectionManifests = new Directory(manifests, 'collections');
 
 function ensureDirectory() {
   if (!downloads.exists) downloads.create({ intermediates: true, idempotent: true });
@@ -38,10 +39,22 @@ function ensureManifestDirectory() {
   if (!manifests.exists) manifests.create({ intermediates: true });
 }
 
+function ensureCollectionManifestDirectory() {
+  ensureManifestDirectory();
+  if (!collectionManifests.exists) {
+    collectionManifests.create({ intermediates: true, idempotent: true });
+  }
+}
+
 function manifestFile(trackId: string): File {
   ensureDirectory();
   ensureManifestDirectory();
   return new File(manifests, `${md5(trackId)}.json`);
+}
+
+function collectionManifestFile(collectionId: string): File {
+  ensureCollectionManifestDirectory();
+  return new File(collectionManifests, `${md5(collectionId)}.json`);
 }
 
 function coverFile(coverArtId: string): File {
@@ -244,6 +257,50 @@ export class NativeOfflineFiles implements OfflineFiles {
     ensureDirectory();
     ensureManifestDirectory();
     for (const entry of manifests.list()) {
+      if (entry instanceof File) entry.delete();
+    }
+  }
+
+  async saveCollectionManifest(collection: OfflineCollection): Promise<void> {
+    const file = collectionManifestFile(collection.id);
+    if (!file.exists) file.create({ intermediates: true, overwrite: true });
+    await file.write(JSON.stringify(collection));
+  }
+
+  async listCollectionManifests(): Promise<OfflineCollection[]> {
+    ensureCollectionManifestDirectory();
+    const files = collectionManifests
+      .list()
+      .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.json'));
+    const manifests: OfflineCollection[] = [];
+    for (const file of files) {
+      try {
+        const raw = JSON.parse(await file.text()) as Partial<OfflineCollection>;
+        if (!raw || typeof raw.id !== 'string' || !Array.isArray(raw.trackIds)) continue;
+        manifests.push({
+          id: raw.id,
+          type: raw.type === 'album' ? 'album' : 'playlist',
+          name: typeof raw.name === 'string' && raw.name ? raw.name : 'Downloaded',
+          coverArt: typeof raw.coverArt === 'string' ? raw.coverArt : undefined,
+          trackIds: raw.trackIds.filter((id): id is string => typeof id === 'string'),
+          downloadedAt:
+            typeof raw.downloadedAt === 'number' ? raw.downloadedAt : Date.now(),
+        });
+      } catch {
+        // A truncated collection sidecar must not block hydration.
+      }
+    }
+    return manifests;
+  }
+
+  async removeCollectionManifest(collectionId: string): Promise<void> {
+    const file = collectionManifestFile(collectionId);
+    if (file.exists) file.delete();
+  }
+
+  async clearCollectionManifests(): Promise<void> {
+    ensureCollectionManifestDirectory();
+    for (const entry of collectionManifests.list()) {
       if (entry instanceof File) entry.delete();
     }
   }

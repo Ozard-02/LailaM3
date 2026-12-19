@@ -3,8 +3,12 @@ import { create } from 'zustand';
 import type { ServerConfig } from '@/core/models';
 import { getNowPlaying } from '@/core/subsonic/client';
 import { SegueClient } from '@/core/segue/client';
+import { defaultDeviceName, uniqueDeviceName } from '@/core/segue/deviceName';
 import { discoverSegue } from '@/core/segue/discovery';
-import { shouldPlayTransferredQueue } from '@/core/segue/commands';
+import {
+  applySegueQueueCommand,
+  shouldPlayTransferredQueue,
+} from '@/core/segue/commands';
 import { fromSegueState, toSegueState } from '@/core/segue/state';
 import { logger } from '@/core/utils/logger';
 import type {
@@ -14,10 +18,11 @@ import type {
   SegueLastPlayback,
   SeguePlayerState,
 } from '@/core/segue/types';
+import { serverKey } from '@/core/queryKeys';
 import { kvStore } from '@/services/storage';
 import { useAuthStore } from './auth';
 import { usePlayerStore } from './player';
-import { useSettingsStore } from './settings';
+import { resolveHubUrl, useSettingsStore } from './settings';
 
 const DEVICE_ID_KEY = 'laila.deviceId';
 const DEVICE_NAME_KEY = 'laila.deviceName';
@@ -27,16 +32,12 @@ function uuid(): string {
   return `laila-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 }
 
-function defaultDeviceName(): string {
-  if (Platform.OS === 'web') return 'Laila Web';
-  if (Platform.OS === 'android') {
-    const model = (Platform.constants as { Model?: string } | undefined)?.Model;
-    return model ? `Laila · ${model}` : 'Laila Android';
-  }
-  return 'Laila';
+function currentDeviceName(): string {
+  const model = (Platform.constants as { Model?: string } | undefined)?.Model;
+  return defaultDeviceName(Platform.OS, model);
 }
 
-type SegueStatus = 'idle' | 'connecting' | 'connected' | 'nohub' | 'error' | 'disconnected';
+export type SegueStatus = 'idle' | 'connecting' | 'connected' | 'nohub' | 'error' | 'disconnected';
 
 interface SegueState {
   status: SegueStatus;
@@ -80,7 +81,9 @@ function scheduleHubRetry(
     reconnectTimer = null;
     const current = useAuthStore.getState().server;
     if (!current || current.url !== server.url || current.username !== server.username) return;
-    const hubUrl = manualHubUrl ?? (useSettingsStore.getState().hubUrl || undefined);
+    const hubUrl =
+      manualHubUrl ??
+      (resolveHubUrl(useSettingsStore.getState(), serverKey(current)) || undefined);
     void useSegueStore.getState().connect(current, hubUrl).catch(() => undefined);
   }, delay);
 }
@@ -101,9 +104,7 @@ export const useSegueStore = create<SegueState>()((set, get) => {
   const ensureDeviceName = async (deviceId: string): Promise<string> => {
     const stored = (await kvStore.get(DEVICE_NAME_KEY))?.trim();
     if (stored) return stored;
-    const base = defaultDeviceName();
-    // Two identical models would otherwise be indistinguishable in the hub.
-    const name = base === 'Laila Android' ? `${base} · ${deviceId.slice(-4).toUpperCase()}` : base;
+    const name = uniqueDeviceName(currentDeviceName(), deviceId);
     await kvStore.set(DEVICE_NAME_KEY, name);
     return name;
   };
@@ -221,24 +222,21 @@ export const useSegueStore = create<SegueState>()((set, get) => {
           );
           break;
         }
-        case 'addToQueue': {
-          const items = Array.isArray(command.queue) ? command.queue : [];
-          const transfer = fromSegueState({
-            status: 'paused',
-            positionMs: 0,
-            queue: items as SeguePlayerState['queue'],
-          });
-          player.addToQueue(transfer.tracks, command.next ? 'next' : 'end');
-          break;
-        }
+        case 'addToQueue':
         case 'removeFromQueue':
-          if (typeof command.index === 'number') player.removeAt(command.index);
-          break;
-        case 'moveInQueue':
-          if (typeof command.index === 'number' && typeof command.to === 'number') {
-            player.move(command.index, command.to);
+        case 'moveInQueue': {
+          const applied = applySegueQueueCommand(command, {
+            queueLength: player.queueState.queue.length,
+            addToQueue: player.addToQueue,
+            removeAt: player.removeAt,
+            move: player.move,
+          });
+          if (!applied) {
+            ok = false;
+            error = `invalid ${command.action}`;
           }
           break;
+        }
         default:
           ok = false;
           error = `unsupported command: ${command.action}`;
@@ -371,7 +369,7 @@ export const useSegueStore = create<SegueState>()((set, get) => {
     hub: null,
     user: '',
     deviceId: '',
-    deviceName: defaultDeviceName(),
+    deviceName: currentDeviceName(),
     devices: {},
     lastPlayback: undefined,
     error: null,

@@ -1,6 +1,7 @@
 import { usePathname } from 'expo-router';
 import { useEffect } from 'react';
 import { Platform, StyleSheet, Text } from 'react-native';
+import { SETTINGS_TWO_PANE_MIN_WIDTH } from '@/components/settings/sections';
 import { useTheme } from '@/theme/ThemeProvider';
 
 function routeLabel(pathname: string): string {
@@ -36,6 +37,24 @@ export function RouteFocus() {
         active.closest('input, textarea, select, [contenteditable="true"]')
       ) {
         return;
+      }
+      // Two-pane Settings swaps the detail pane without leaving the screen.
+      // Keep focus on the category row the user just activated; focusing the
+      // main landmark would send the next Tab back to the top of the nav.
+      if (
+        pathname.startsWith('/settings/') &&
+        window.innerWidth >= SETTINGS_TWO_PANE_MIN_WIDTH
+      ) {
+        const slug = pathname.split('/').filter(Boolean)[1];
+        const selected = slug
+          ? document.querySelector<HTMLElement>(
+              `[data-testid="settings-hub-row-${slug}"]`,
+            )
+          : null;
+        if (selected) {
+          selected.focus({ preventScroll: true });
+          return;
+        }
       }
       const main = document.getElementById('main-content');
       main?.focus?.({ preventScroll: true });

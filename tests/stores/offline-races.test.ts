@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig, Track } from '@/core/models';
-import {
-  addCollection,
-  addCover,
-  addDownloadedTrack,
-  emptyOfflineIndex,
-} from '@/core/offline';
+import { offlineRepository } from '@/services/offlineRepository';
 import { useAuthStore } from '@/stores/auth';
 import { useOfflineStore } from '@/stores/offline';
 import { useSettingsStore } from '@/stores/settings';
@@ -38,6 +33,10 @@ const mocks = vi.hoisted(() => ({
     listManifests: vi.fn(async () => []),
     removeManifest: vi.fn(async () => undefined),
     clearManifests: vi.fn(async () => undefined),
+    saveCollectionManifest: vi.fn(async () => undefined),
+    listCollectionManifests: vi.fn(async () => []),
+    removeCollectionManifest: vi.fn(async () => undefined),
+    clearCollectionManifests: vi.fn(async () => undefined),
   },
 }));
 
@@ -55,28 +54,27 @@ function track(id: string, extra: Partial<Track> = {}): Track {
   return { id, title: `Track ${id}`, ...extra };
 }
 
-function downloaded(id: string, coverArt?: string) {
-  return addDownloadedTrack(
-    emptyOfflineIndex(),
-    track(id, { coverArt }),
-    `file:///${id}.flac`,
-    100,
-    'flac',
-  );
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  mocks.pending.length = 0;
-  useAuthStore.setState({ server });
-  useSettingsStore.setState({ parallelDownloads: 1, downloadQuality: 'original' });
+async function setSnapshot(hydrated = true): Promise<void> {
+  const snapshot = await offlineRepository.loadSnapshot();
   useOfflineStore.setState({
-    index: emptyOfflineIndex(),
+    ...snapshot,
+    hydrated,
+    hydrating: false,
+    hydrateError: null,
     downloads: {},
     active: 0,
     offlineMode: false,
     networkOffline: false,
   });
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  mocks.pending.length = 0;
+  useAuthStore.setState({ server });
+  useSettingsStore.setState({ parallelDownloads: 1, downloadQuality: 'original' });
+  await offlineRepository.clearAll();
+  await setSnapshot();
 
   mocks.offlineFiles.createDownload.mockImplementation(
     (options: { trackId: string; extension: string }) => {
@@ -111,24 +109,80 @@ afterEach(async () => {
 });
 
 describe('offline download lifecycle races', () => {
-  it('prunes the covers of removed tracks before the index is rewritten', async () => {
-    let index = downloaded('t1', 'cover-track');
-    index = addCover(index, 'cover-track', 'file:///cover-track.jpg', 10);
-    index = addCover(index, 'cover-album', 'file:///cover-album.jpg', 10);
-    index = addCollection(index, {
+  it('restores album/playlist grouping from collection sidecars on hydrate', async () => {
+    await offlineRepository.clearAll();
+    useOfflineStore.setState({
+      lookup: {},
+      covers: {},
+      collections: {},
+      stats: { trackCount: 0, totalBytes: 0, collectionCount: 0, coverCount: 0 },
+      hydrated: false,
+      hydrating: false,
+      hydrateError: null,
+    });
+    mocks.offlineFiles.listAudio.mockResolvedValue([
+      { name: 't1.flac', uri: 'file:///t1.flac', size: 100 },
+    ] as never);
+    mocks.offlineFiles.listManifests.mockResolvedValue([
+      {
+        track: track('t1'),
+        fileUri: 'file:///t1.flac',
+        size: 100,
+        extension: 'flac',
+        downloadedAt: 1,
+      },
+    ] as never);
+    mocks.offlineFiles.listCollectionManifests.mockResolvedValue([
+      {
+        id: 'pl-1',
+        type: 'playlist',
+        name: 'Evening',
+        trackIds: ['t1', 'missing'],
+        downloadedAt: 1,
+      },
+    ] as never);
+
+    await useOfflineStore.getState().hydrate();
+
+    expect(useOfflineStore.getState().collections['pl-1']?.trackCount).toBe(1);
+    expect(await offlineRepository.listCollectionTrackIds('pl-1')).toEqual(['t1']);
+  });
+
+  it('prunes the covers of removed tracks before the collection is forgotten', async () => {
+    await offlineRepository.putDownloads([
+      {
+        track: track('t1', { coverArt: 'cover-track' }),
+        fileUri: 'file:///t1.flac',
+        size: 100,
+        extension: 'flac',
+        downloadedAt: 1,
+      },
+    ]);
+    await offlineRepository.putCover('cover-track', {
+      fileUri: 'file:///cover-track.jpg',
+      size: 10,
+      downloadedAt: 1,
+    });
+    await offlineRepository.putCover('cover-album', {
+      fileUri: 'file:///cover-album.jpg',
+      size: 10,
+      downloadedAt: 1,
+    });
+    await offlineRepository.putCollection({
       id: 'al-1',
       type: 'album',
       name: 'Album',
       trackIds: ['t1'],
       coverArt: 'cover-album',
+      downloadedAt: 1,
     });
-    useOfflineStore.setState({ index });
+    await setSnapshot();
 
     await useOfflineStore.getState().removeCollection('al-1');
 
     expect(mocks.offlineFiles.removeCover).toHaveBeenCalledWith('cover-track');
     expect(mocks.offlineFiles.removeCover).toHaveBeenCalledWith('cover-album');
-    expect(useOfflineStore.getState().index.covers).toEqual({});
+    expect(useOfflineStore.getState().covers).toEqual({});
   });
 
   it('does not resurrect a track removed while its download is in flight', async () => {
@@ -146,14 +200,14 @@ describe('offline download lifecycle races', () => {
     expect(useOfflineStore.getState().downloads.t1).toBeUndefined();
 
     // The native task cannot always abort immediately; its late completion
-    // must discard the file instead of writing the index.
+    // must discard the file instead of writing the lookup.
     pending?.resolve({ uri: 'file:///t1.flac', size: 100 });
     await vi.waitFor(() => {
       expect(useOfflineStore.getState().active).toBe(0);
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
 
-    expect(useOfflineStore.getState().index.tracks.t1).toBeUndefined();
+    expect(useOfflineStore.getState().lookup.t1).toBeUndefined();
     expect(useOfflineStore.getState().downloads.t1).toBeUndefined();
     expect(mocks.offlineFiles.remove).toHaveBeenCalledWith(
       't1',
@@ -162,13 +216,13 @@ describe('offline download lifecycle races', () => {
     );
   });
 
-  it('prunes a completed download from downloads once it is flushed to the index', async () => {
+  it('prunes a completed download from downloads once it is flushed to the lookup', async () => {
     useOfflineStore.getState().downloadTracks([track('t1', { size: 100 })]);
     const pending = mocks.pending[0];
     pending?.resolve({ uri: 'file:///t1.flac', size: 100 });
 
     await vi.waitFor(() => {
-      expect(useOfflineStore.getState().index.tracks.t1).toBeDefined();
+      expect(useOfflineStore.getState().lookup.t1).toBeDefined();
     });
 
     expect(useOfflineStore.getState().downloads.t1).toBeUndefined();

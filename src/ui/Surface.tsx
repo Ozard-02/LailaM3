@@ -21,12 +21,14 @@ export function Surface({
       : variant === 'elevated'
         ? theme.colors.elevated2
         : variant === 'glass'
-          ? 'rgba(255,255,255,0.06)'
+          ? theme.mode === 'dark'
+            ? 'rgba(255,255,255,0.06)'
+            : 'rgba(0,0,0,0.04)'
           : theme.colors.surface;
 
   const computed: ViewStyle = {
     backgroundColor,
-    borderRadius: radius ?? theme.radius.md,
+    borderRadius: radius ?? theme.radius.card,
     borderWidth: bordered ? 1 : 0,
     borderColor: theme.colors.border,
   };

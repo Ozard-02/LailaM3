@@ -63,6 +63,51 @@ export interface SegueLastPlayback {
   state: SeguePlayerState;
 }
 
+export interface SegueStatsCursor {
+  startedAt: number;
+  id: string;
+}
+
+export interface SegueStatsTrack {
+  id: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+  genre?: string;
+  durationMs?: number;
+  mbid?: string;
+  albumMbid?: string;
+}
+
+/** A finalized session from the Segue hub, with millisecond timestamps. */
+export interface SegueStatsSession {
+  id: string;
+  deviceId?: string;
+  deviceName?: string;
+  track: SegueStatsTrack;
+  startedAt: number;
+  endedAt: number;
+  listenedMs: number;
+  positionMs: number;
+  completed?: boolean;
+  skipped?: boolean;
+  interrupted?: boolean;
+  playbackRate?: number;
+}
+
+export interface SegueStatsQuery {
+  since?: number;
+  until?: number;
+  limit?: number;
+  after?: SegueStatsCursor;
+}
+
+export interface SegueStatsPage {
+  sessions: SegueStatsSession[];
+  next?: SegueStatsCursor;
+}
+
 export type SegueMessage =
   | {
       type: 'welcome';
@@ -83,6 +128,14 @@ export type SegueMessage =
       command: { action: SegueCommandAction; [key: string]: unknown };
     }
   | { type: 'result'; re: string; ok: boolean; error?: string }
+  | {
+      type: 'statsResult';
+      re: string;
+      ok: boolean;
+      error?: string;
+      sessions?: SegueStatsSession[];
+      next?: SegueStatsCursor;
+    }
   | { type: 'error'; error: string }
   | { type: 'transfer'; id?: string; from?: string; to?: string; play?: boolean };
 
@@ -114,4 +167,6 @@ export interface SegueConnectionInfo {
   httpUrl: string;
   wsUrl: string;
   manual: boolean;
+  /** The hub advertises the listening-stats extension (version 1). */
+  stats: boolean;
 }

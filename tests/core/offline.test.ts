@@ -3,15 +3,13 @@ import {
   addCollection,
   addCover,
   addDownloadedTrack,
-  collectionDownloaded,
-  coverStillUsed,
   coverUri,
   emptyOfflineIndex,
   isDownloaded,
   localUri,
   mergeCollectionTracks,
   mergeRecoveredMetadata,
-  nextDownloadedIndex,
+  nextDownloadedIndexFromLookup,
   offlineAlbums,
   offlineArtists,
   offlineGenres,
@@ -89,13 +87,6 @@ describe('offline index', () => {
     expect(localUri(index, 'shared-song')).toBe('file:///shared.flac');
   });
 
-  it('reports collection progress', () => {
-    let index = emptyOfflineIndex();
-    index = addDownloadedTrack(index, track('a'), 'file:///a.flac', 10, 'flac');
-    expect(collectionDownloaded(index, [])).toBe(1);
-    expect(collectionDownloaded(index, ['a'])).toBe(1);
-    expect(collectionDownloaded(index, ['a', 'b'])).toBe(0.5);
-  });
 });
 
 describe('download estimates and integrity', () => {
@@ -252,18 +243,18 @@ describe('offline library helpers', () => {
     expect(offlineTracksByGenre(index, 'jazz').map((track) => track.id)).toEqual(['a', 'b']);
   });
 
-  it('finds the next downloaded track, optionally wrapping', () => {
-    const index = indexWithTracks();
+  it('finds the next downloaded track from the compact lookup, optionally wrapping', () => {
+    const lookup = { a: true, c: true };
     const tracks = [
       richTrack('a', 'al-1', 1, 'Jazz'),
       { ...richTrack('missing', 'al-2', 1, 'Rock') },
       richTrack('c', 'al-2', 1, 'Rock'),
     ];
-    expect(nextDownloadedIndex(index, tracks, 0, false)).toBe(0);
-    expect(nextDownloadedIndex(index, tracks, 1, false)).toBe(2);
-    expect(nextDownloadedIndex(index, tracks, 2, false)).toBe(2);
-    expect(nextDownloadedIndex(index, tracks, 2, true)).toBe(2);
-    expect(nextDownloadedIndex(index, tracks, 3, false)).toBe(-1);
+    expect(nextDownloadedIndexFromLookup(lookup, tracks, 0, false)).toBe(0);
+    expect(nextDownloadedIndexFromLookup(lookup, tracks, 1, false)).toBe(2);
+    expect(nextDownloadedIndexFromLookup(lookup, tracks, 2, false)).toBe(2);
+    expect(nextDownloadedIndexFromLookup(lookup, tracks, 2, true)).toBe(2);
+    expect(nextDownloadedIndexFromLookup(lookup, tracks, 3, false)).toBe(-1);
   });
 });
 
@@ -319,26 +310,11 @@ describe('collection track removal', () => {
 });
 
 describe('offline cover cache', () => {
-  it('stores a local cover by coverArt id and reports whether it is still used', () => {
+  it('stores a local cover by coverArt id', () => {
     let index = emptyOfflineIndex();
     index = addCover(index, 'cover-1', 'file:///cover-1.jpg', 1234);
     expect(coverUri(index, 'cover-1')).toBe('file:///cover-1.jpg');
     expect(coverUri(index, 'missing')).toBeUndefined();
-
-    index = addDownloadedTrack(
-      index,
-      {
-        id: 'a',
-        title: 'A',
-        coverArt: 'cover-1',
-      },
-      'file:///a.flac',
-      10,
-      'flac',
-    );
-    expect(coverStillUsed(index, 'cover-1')).toBe(true);
-    index = removeDownloadedTrack(index, 'a');
-    expect(coverStillUsed(index, 'cover-1')).toBe(false);
   });
 
   it('preserves a collection cover when appending tracks', () => {

@@ -1,16 +1,17 @@
-import type { DownloadEntry, OfflineCollection, OfflineTrack } from '@/core/offline';
+import type { DownloadEntry, OfflineTrack } from '@/core/offline';
+import type { OfflineCollectionSummary } from '@/core/offline/repository';
 
 /** One row of the virtualised Downloads list. */
 export type DownloadItem =
   | { kind: 'section'; title: string; subtitle?: string }
   | { kind: 'active'; entry: DownloadEntry }
-  | { kind: 'collection'; collection: OfflineCollection }
+  | { kind: 'collection'; collection: OfflineCollectionSummary }
   | { kind: 'track'; entry: OfflineTrack }
   | { kind: 'empty' };
 
 export interface DownloadData {
   active: DownloadEntry[];
-  collections: OfflineCollection[];
+  collections: OfflineCollectionSummary[];
   tracks: OfflineTrack[];
 }
 

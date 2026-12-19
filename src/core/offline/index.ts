@@ -33,6 +33,11 @@ export interface OfflineIndex {
   covers: Record<string, OfflineCover>;
 }
 
+export interface OfflinePersisted {
+  index: OfflineIndex;
+  offlineMode: boolean;
+}
+
 export interface DownloadEntry {
   track: Track;
   status: DownloadStatus;
@@ -287,12 +292,51 @@ export function restoreManifestTracks(
 }
 
 /**
+ * Restore collection membership from sidecars. A lost/rolled-back index only
+ * loses the group if the collection sidecar is missing; track sidecars alone
+ * cannot reconstruct a playlist. Existing index collections always win, and
+ * ids whose files are no longer downloaded are filtered out.
+ */
+export function restoreManifestCollections(
+  index: OfflineIndex,
+  manifests: OfflineCollection[],
+): OfflineIndex {
+  if (manifests.length === 0) return index;
+  let collections: Record<string, OfflineCollection> | null = null;
+  const seen = new Set<string>();
+  for (const manifest of manifests) {
+    if (!manifest?.id || seen.has(manifest.id)) continue;
+    seen.add(manifest.id);
+    if ((collections ?? index.collections)[manifest.id]) continue;
+    const trackIds: string[] = [];
+    const unique = new Set<string>();
+    for (const trackId of manifest.trackIds) {
+      if (unique.has(trackId) || !index.tracks[trackId]) continue;
+      unique.add(trackId);
+      trackIds.push(trackId);
+    }
+    if (trackIds.length === 0) continue;
+    if (!collections) collections = { ...index.collections };
+    collections[manifest.id] = {
+      id: manifest.id,
+      type: manifest.type === 'album' ? 'album' : 'playlist',
+      name: manifest.name || 'Downloaded',
+      coverArt: manifest.coverArt,
+      trackIds,
+      downloadedAt:
+        typeof manifest.downloadedAt === 'number' ? manifest.downloadedAt : Date.now(),
+    };
+  }
+  return collections ? { ...index, collections } : index;
+}
+
+/**
  * True for an entry rebuilt from a file name by `recoverOfflineIndex`: the
  * title is the id and no metadata survived. The sidecar manifest for the same
  * download still has the original track, so its fields can be restored without
  * touching entries that came from the server.
  */
-export function isRecoveredEntry(entry: OfflineTrack): boolean {
+function isRecoveredEntry(entry: OfflineTrack): boolean {
   const track = entry.track;
   return track.title === track.id && !track.album && !track.artist && !track.coverArt;
 }
@@ -322,54 +366,6 @@ export function mergeRecoveredMetadata(
 export function coverUri(index: OfflineIndex, coverArt: string | undefined): string | undefined {
   if (!coverArt) return undefined;
   return index.covers?.[coverArt]?.fileUri;
-}
-
-/**
- * Choose the oldest downloads to drop until the library fits `limitBytes`.
- * Tracks in `keepTrackIds` (the current queue) are never evicted. Returns the
- * ids oldest-first and the bytes they would free.
- */
-export function planEviction(
-  index: OfflineIndex,
-  limitBytes: number,
-  keepTrackIds: ReadonlySet<string> = new Set(),
-): { trackIds: string[]; freedBytes: number } {
-  let total = 0;
-  for (const entry of Object.values(index.tracks)) total += entry.size;
-  if (total <= limitBytes) return { trackIds: [], freedBytes: 0 };
-
-  const candidates = Object.entries(index.tracks)
-    .filter(([id]) => !keepTrackIds.has(id))
-    .sort((a, b) => a[1].downloadedAt - b[1].downloadedAt);
-
-  const trackIds: string[] = [];
-  let freed = 0;
-  for (const [id, entry] of candidates) {
-    if (total - freed <= limitBytes) break;
-    trackIds.push(id);
-    freed += entry.size;
-  }
-  return { trackIds, freedBytes: freed };
-}
-
-/** All covers still referenced by a track or collection. O(tracks + collections). */
-export function usedCovers(index: OfflineIndex): Set<string> {
-  const used = new Set<string>();
-  for (const entry of Object.values(index.tracks)) {
-    if (entry.track.coverArt) used.add(entry.track.coverArt);
-  }
-  for (const collection of Object.values(index.collections)) {
-    if (collection.coverArt) used.add(collection.coverArt);
-  }
-  return used;
-}
-
-export function coverStillUsed(index: OfflineIndex, coverArt: string): boolean {
-  // Single check: short-circuit instead of building the full set.
-  return (
-    Object.values(index.tracks).some((entry) => entry.track.coverArt === coverArt) ||
-    Object.values(index.collections).some((collection) => collection.coverArt === coverArt)
-  );
 }
 
 export function mergeCollectionTracks(
@@ -471,22 +467,16 @@ export function removeCollection(index: OfflineIndex, collectionId: string): Off
   return { ...next, collections };
 }
 
-export function collectionDownloaded(index: OfflineIndex, trackIds: string[]): number {
-  if (trackIds.length === 0) return 1;
-  const done = trackIds.filter((id) => isDownloaded(index, id)).length;
-  return done / trackIds.length;
-}
-
 export function downloadedTracks(index: OfflineIndex): Track[] {
   return Object.values(index.tracks)
     .map((entry) => entry.track)
     .sort((a, b) => (a.title ?? '').localeCompare(b.title ?? ''));
 }
 
-export function offlineAlbums(index: OfflineIndex): Album[] {
+/** Group a small track set into album summaries (offline favourites, search). */
+export function albumsFromTracks(tracks: readonly Track[]): Album[] {
   const albums = new Map<string, Album>();
-  for (const entry of Object.values(index.tracks)) {
-    const track = entry.track;
+  for (const track of tracks) {
     const key = track.albumId ?? `album:${track.album ?? 'unknown'}`;
     const existing = albums.get(key);
     if (existing) {
@@ -515,6 +505,10 @@ export function offlineAlbums(index: OfflineIndex): Album[] {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function offlineAlbums(index: OfflineIndex): Album[] {
+  return albumsFromTracks(Object.values(index.tracks).map((entry) => entry.track));
 }
 
 export function offlinePlaylists(index: OfflineIndex): Playlist[] {
@@ -587,20 +581,21 @@ export function offlineTracksByGenre(index: OfflineIndex, genre: string): Track[
   );
 }
 
-export function nextDownloadedIndex(
-  index: OfflineIndex,
+/** Variant of `nextDownloadedIndex` for the compact lookup runtime state. */
+export function nextDownloadedIndexFromLookup(
+  lookup: Readonly<Record<string, unknown>>,
   tracks: Track[],
   start: number,
   wrap: boolean,
 ): number {
   for (let i = Math.max(0, start); i < tracks.length; i += 1) {
     const track = tracks[i];
-    if (track && isDownloaded(index, track.id)) return i;
+    if (track && lookup[track.id]) return i;
   }
   if (wrap) {
     for (let i = 0; i < Math.max(0, start) && i < tracks.length; i += 1) {
       const track = tracks[i];
-      if (track && isDownloaded(index, track.id)) return i;
+      if (track && lookup[track.id]) return i;
     }
   }
   return -1;

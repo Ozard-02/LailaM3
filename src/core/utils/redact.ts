@@ -1,4 +1,15 @@
-const SECRET_PARAMS = ['t', 's', 'apiKey', 'p', 'password', 'token', 'salt'];
+const SECRET_PARAMS = [
+  't',
+  's',
+  'apiKey',
+  'p',
+  'password',
+  'token',
+  'salt',
+  'authorization',
+  'x-nd-authorization',
+  'jwt',
+];
 
 /**
  * Removes credentials from URLs, query strings, objects and error messages.
@@ -15,6 +26,9 @@ export function redactString(input: string): string {
       `$1[redacted]`,
     );
   }
+
+  // Authorization headers can appear as free text in an error or log line.
+  out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]');
 
   // JSON-ish key/value pairs: "apiKey":"...", 't': '...'
   for (const key of SECRET_PARAMS) {
@@ -34,7 +48,7 @@ export function redactValue(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = SECRET_PARAMS.includes(key) ? '[redacted]' : redactValue(child);
+      out[key] = SECRET_PARAMS.includes(key.toLowerCase()) ? '[redacted]' : redactValue(child);
     }
     return out;
   }

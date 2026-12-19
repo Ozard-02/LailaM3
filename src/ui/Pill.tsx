@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View, type ViewStyle } from 'react-native';
 import { useTheme } from '@/theme/ThemeProvider';
+import { radius } from '@/theme/tokens';
 import { PressableScale } from './PressableScale';
 import { Text } from './Text';
 
@@ -44,6 +45,7 @@ export function Pill({ label, icon, selected = false, onPress, style }: PillProp
       accessibilityLabel={label}
       accessibilityState={{ selected }}
       aria-pressed={selected}
+      hitSlop={8}
       onPress={onPress}
     >
       {content}
@@ -58,7 +60,7 @@ const styles = StyleSheet.create({
     gap: 6,
     height: 34,
     paddingHorizontal: 14,
-    borderRadius: 999,
+    borderRadius: radius.pill,
     borderWidth: 1,
   },
 });

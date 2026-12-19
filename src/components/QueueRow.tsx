@@ -1,6 +1,11 @@
 import { GripVertical, ListStart, Pause, Play, Trash2, X } from '@/ui/icons';
 import { memo, useCallback } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import {
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+  type ViewProps,
+} from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import type { Track } from '@/core/models';
@@ -22,6 +27,7 @@ export interface QueueRowProps {
   onDrag: (drag: () => void) => void;
   onPlayNext: (index: number) => void;
   onTrash: (index: number) => void;
+  onMove: (from: number, to: number) => void;
   onDismissToast: () => void;
   /** Reports the row's laid-out height so the list can derive its pitch. */
   onLayout?: (event: LayoutChangeEvent) => void;
@@ -39,6 +45,7 @@ export const QueueRow = memo(function QueueRow({
   onDrag,
   onPlayNext,
   onTrash,
+  onMove,
   onDismissToast,
   onLayout,
 }: QueueRowProps) {
@@ -85,6 +92,25 @@ export const QueueRow = memo(function QueueRow({
     onDrag(drag);
   }, [drag, onDismissToast, onDrag]);
 
+  const accessibilityActions = [
+    { name: 'moveUp', label: 'Move up' },
+    { name: 'moveDown', label: 'Move down' },
+    { name: 'trash', label: 'Move to Trash' },
+    ...(isCurrent ? [] : [{ name: 'playNext', label: 'Play next' }]),
+  ];
+
+  const handleAccessibilityAction: NonNullable<ViewProps['onAccessibilityAction']> = (
+    event,
+  ) => {
+    const action = event.nativeEvent.actionName;
+    if (action === 'moveUp' || action === 'moveDown') {
+      const position = resolveIndex();
+      if (position < 0) return;
+      onMove(position, position + (action === 'moveUp' ? -1 : 1));
+    } else if (action === 'trash') handleTrash();
+    else if (action === 'playNext') onNext();
+  };
+
   const { gesture, contentStyle, leftOpacity: nextOpacity, rightOpacity: trashOpacity, consumeSwipePress } =
     useSwipeRow({
       leftEnabled: !isCurrent,
@@ -97,14 +123,18 @@ export const QueueRow = memo(function QueueRow({
       scale: isActive && !theme.reduceMotion ? 1.02 : 1,
     });
 
+  // Dark-theme danger is bright enough that dark ink reads better than white
+  // (5.5:1 vs 3.4:1); the light danger token needs white instead.
+  const dangerInk = theme.mode === 'dark' ? '#111113' : '#FFFFFF';
+
   return (
-    <View style={[styles.swipeContainer, { borderRadius: theme.radius.sm }]} onLayout={onLayout}>
+    <View style={[styles.swipeContainer, { borderRadius: theme.radius.card }]} onLayout={onLayout}>
       <View
         pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
           styles.actionClip,
-          { borderRadius: theme.radius.sm },
+          { borderRadius: theme.radius.card },
         ]}
       >
         <Animated.View
@@ -115,8 +145,8 @@ export const QueueRow = memo(function QueueRow({
             trashOpacity,
           ]}
         >
-          <Trash2 size={18} color="#fff" />
-          <Text variant="caption" tone="inverse" style={styles.actionLabel}>
+          <Trash2 size={18} color={dangerInk} />
+          <Text variant="caption" style={[styles.actionLabel, { color: dangerInk }]}>
             Trash
           </Text>
         </Animated.View>
@@ -125,28 +155,22 @@ export const QueueRow = memo(function QueueRow({
             style={[
               styles.action,
               styles.actionLeft,
-              { backgroundColor: theme.colors.accent },
+              { backgroundColor: theme.colors.accentSolid },
               nextOpacity,
             ]}
           >
-            <Text variant="caption" tone="inverse" style={styles.actionLabel}>
+            <Text variant="caption" style={[styles.actionLabel, { color: '#FFFFFF' }]}>
               Play next
             </Text>
-            <ListStart size={18} color="#fff" />
+            <ListStart size={18} color="#FFFFFF" />
           </Animated.View>
         ) : null}
       </View>
 
       <GestureDetector gesture={gesture}>
         <Animated.View
-          accessibilityActions={[
-            { name: 'trash', label: 'Move to Trash' },
-            ...(isCurrent ? [] : [{ name: 'playNext', label: 'Play next' }]),
-          ]}
-          onAccessibilityAction={(event) => {
-            if (event.nativeEvent.actionName === 'trash') handleTrash();
-            else if (event.nativeEvent.actionName === 'playNext') onNext();
-          }}
+          accessibilityActions={accessibilityActions}
+          onAccessibilityAction={handleAccessibilityAction}
           style={[
             styles.row,
             {
@@ -155,13 +179,20 @@ export const QueueRow = memo(function QueueRow({
                 : isCurrent
                   ? theme.colors.accentSoft
                   : theme.colors.background,
-              borderRadius: theme.radius.sm,
+              borderRadius: theme.radius.card,
             },
             isActive && styles.activeRow,
             contentStyle,
           ]}
         >
-          <IconButton label="Drag to reorder" size={30} onPress={startDrag}>
+          <IconButton
+            label="Drag to reorder"
+            size={30}
+            onPress={startDrag}
+            accessibilityHint="Use Move up or Move down to reorder"
+            accessibilityActions={accessibilityActions}
+            onAccessibilityAction={handleAccessibilityAction}
+          >
             <GripVertical size={18} color={theme.colors.textTertiary} />
           </IconButton>
           <PressableScale
@@ -181,7 +212,7 @@ export const QueueRow = memo(function QueueRow({
             containerStyle={styles.main}
             style={styles.mainInner}
           >
-            <Artwork coverArt={item.coverArt} size={44} radius={7} />
+            <Artwork coverArt={item.coverArt} size={44} radius={theme.radius.artwork} />
             <View style={styles.text}>
               <Text
                 variant="callout"

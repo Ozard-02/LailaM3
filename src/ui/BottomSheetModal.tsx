@@ -95,8 +95,15 @@ export function BottomSheetModal({
 
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
-      <View style={styles.root}>
-        <Animated.View style={[StyleSheet.absoluteFill, styles.scrim, scrimStyle]}>
+      <View pointerEvents={visible ? 'auto' : 'none'} style={styles.root}>
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.scrim,
+            { backgroundColor: theme.colors.scrim },
+            scrimStyle,
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={dismissLabel}
@@ -120,7 +127,5 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
-  scrim: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
-  },
+  scrim: {},
 });

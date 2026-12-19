@@ -27,14 +27,14 @@ export function DownloadButton({
 }: DownloadButtonProps) {
   const theme = useTheme();
   const freeBytes = useFreeSpace();
-  const index = useOfflineStore((state) => state.index);
+  const lookup = useOfflineStore((state) => state.lookup);
   const downloads = useOfflineStore((state) => state.downloads);
   const cancel = useOfflineStore((state) => state.cancel);
   const liveProgress = useLiveProgressSum(trackIds);
 
   if (Platform.OS === 'web') return null;
 
-  const downloadedCount = trackIds.filter((id) => Boolean(index.tracks[id])).length;
+  const downloadedCount = trackIds.filter((id) => Boolean(lookup[id])).length;
   const overallProgress =
     trackIds.length > 0
       ? Math.min(1, (downloadedCount + liveProgress) / trackIds.length)

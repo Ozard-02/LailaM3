@@ -23,7 +23,7 @@ export const ACCENT_PRESETS = [
   { name: 'Blue', value: '#0A84FF' },
   { name: 'Green', value: '#30D158' },
   { name: 'Orange', value: '#FF9F0A' },
-  { name: 'Purple', value: '#BF5AF2' },
+  { name: 'Lilac', value: '#DFADF9' },
   { name: 'Pink', value: '#FF375F' },
 ] as const;
 
@@ -33,12 +33,31 @@ export interface AccentPair {
   soft: string;
 }
 
+/** WCAG relative luminance, used to keep filled accent buttons readable. */
+function relativeLuminance(hex: string): number {
+  const parsed = hex.replace('#', '');
+  const channels = [0, 2, 4].map((index) => {
+    const value = parseInt(parsed.slice(index, index + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
+function contrastOnWhite(hex: string): number {
+  return 1.05 / (relativeLuminance(hex) + 0.05);
+}
+
 export function accentPair(hex: string): AccentPair {
   const safe = /^#[0-9a-f]{6}$/i.test(hex) ? hex : '#FA2D48';
   let accent = safe;
   if (luminance(accent) < 0.45) accent = mix(accent, '#FFFFFF', 0.2);
   let solid = safe;
   if (luminance(solid) > 0.42) solid = darken(solid, 0.3);
+  // A light preset (e.g. Lilac #DFADF9) can still sit below 4.5:1 against
+  // white after the first darkening; step it down until solid buttons pass AA.
+  for (let step = 0; step < 12 && contrastOnWhite(solid) < 4.5; step += 1) {
+    solid = darken(solid, 0.08);
+  }
   return { accent, solid, soft: `${accent}22` };
 }
 

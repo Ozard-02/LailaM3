@@ -22,12 +22,19 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const NAV_ITEMS: NavItem[] = [
+const BASE_NAV_ITEMS: NavItem[] = [
   { label: 'Home', href: '/(main)', icon: Home },
   { label: 'Library', href: '/(main)/library', icon: Library },
   { label: 'Downloads', href: '/(main)/downloads', icon: Download },
-  { label: 'Settings', href: '/(main)/settings', icon: Settings },
 ];
+
+const SETTINGS_ITEM: NavItem = {
+  label: 'Settings',
+  href: '/(main)/settings',
+  icon: Settings,
+};
+
+const NAV_ITEMS: NavItem[] = [...BASE_NAV_ITEMS, SETTINGS_ITEM];
 
 function useActive() {
   const pathname = usePathname();
@@ -64,7 +71,7 @@ function NavButton({
           styles.railItem,
           {
             backgroundColor: isActive ? theme.colors.accentSoft : 'transparent',
-            borderRadius: theme.radius.md,
+            borderRadius: theme.radius.card,
           },
         ]}
       >
@@ -106,7 +113,7 @@ function NavButton({
         styles.railItem,
         {
           backgroundColor: isActive ? theme.colors.accentSoft : 'transparent',
-          borderRadius: theme.radius.md,
+          borderRadius: theme.radius.card,
         },
       ]}
     >
@@ -118,6 +125,7 @@ function NavButton({
 export function Rail() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const navItems = NAV_ITEMS;
   return (
     <View
       style={[
@@ -130,7 +138,7 @@ export function Rail() {
       ]}
     >
       <View style={styles.railNav}>
-        {NAV_ITEMS.map((item) => (
+        {navItems.map((item) => (
           <NavButton key={item.href} item={item} rail />
         ))}
       </View>
@@ -141,6 +149,7 @@ export function Rail() {
 export function BottomTabs() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const navItems = NAV_ITEMS;
   const reduceBlur = theme.reduceBlur;
   const chromeRadius = useSettingsStore((state) => state.chromeRadius);
   const tabsStyle = [
@@ -162,7 +171,7 @@ export function BottomTabs() {
     >
       {reduceBlur ? (
         <View style={tabsStyle}>
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavButton key={item.href} item={item} compact />
           ))}
         </View>
@@ -172,7 +181,7 @@ export function BottomTabs() {
           tint={theme.mode === 'dark' ? 'dark' : 'light'}
           style={tabsStyle}
         >
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavButton key={item.href} item={item} compact />
           ))}
         </BlurView>

@@ -1,5 +1,5 @@
 import { Redirect, Slot } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { runOnJS, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +18,16 @@ import { chromeRadii, motion } from '@/theme/tokens';
 import { Text } from '@/ui/Text';
 
 type SizeClass = 'compact' | 'medium' | 'expanded';
+
+/**
+ * Keeps the active screen out of MainLayout's re-renders when only player
+ * chrome changes (closing the sheet flipping `playerOpen`). The screen still
+ * updates through its own store/theme/router context; this only avoids
+ * reconciling the whole route subtree on the final frame of the morph.
+ */
+const MainContent = memo(function MainContent() {
+  return <Slot />;
+});
 
 function sizeClass(width: number): SizeClass {
   if (width < 600) return 'compact';
@@ -112,6 +122,14 @@ export default function MainLayout() {
     return useAuthStore.persist.onFinishHydration(() => setHydrated(true));
   }, []);
 
+  // Remembered servers from builds before native API detection have no
+  // serverType. Fill it once so playlist cover actions appear without a
+  // reconnect.
+  useEffect(() => {
+    if (!hydrated) return;
+    void useAuthStore.getState().refreshServerInfo();
+  }, [hydrated, server?.url, server?.username]);
+
   if (!hydrated) {
     return (
       <View style={[styles.center, { backgroundColor: theme.colors.background }]}>
@@ -133,7 +151,9 @@ export default function MainLayout() {
   const maxPillWidth = size === 'expanded' ? 720 : 520;
   const pillWidth = Math.min(mainWidth - 20, maxPillWidth);
   const pillLeft = railWidth + 10 + (mainWidth - 20 - pillWidth) / 2;
-  const expandedPillHeight = 72;
+  // Artwork 52 + 10px vertical padding + 2px border in NowPlayingBar's
+  // compactLarge style; the origin must match so the morph starts in place.
+  const expandedPillHeight = 74;
   const playerOrigin: PlayerOrigin =
     size === 'expanded'
       ? {
@@ -182,27 +202,15 @@ export default function MainLayout() {
             role="main"
             tabIndex={Platform.OS === 'web' ? -1 : undefined}
           >
-            <Slot />
+            <MainContent />
           </View>
 
-          {size !== 'compact' && hasTrack ? (
+          {hasTrack ? (
             <NowPlayingBar
-              compact
               large={size === 'expanded'}
-              offsetBottom={Math.max(insets.bottom, 10)}
-              onOpenPlayer={openPlayer}
-              onPlayerSettle={settlePlayer}
-              onClosePlayer={closePlayer}
-              playerProgress={playerProgress}
-              playerHeight={height}
-              playerStartY={playerStartY}
-              paused={playerOpen}
-            />
-          ) : null}
-          {size === 'compact' && hasTrack ? (
-            <NowPlayingBar
-              compact
-              offsetBottom={compactBottom}
+              offsetBottom={
+                size === 'compact' ? compactBottom : Math.max(insets.bottom, 10)
+              }
               onOpenPlayer={openPlayer}
               onPlayerSettle={settlePlayer}
               onClosePlayer={closePlayer}

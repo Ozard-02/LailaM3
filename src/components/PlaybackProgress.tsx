@@ -1,6 +1,10 @@
+import { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { resolveDuration } from '@/core/audio/duration';
 import { currentTrack as selectCurrentTrack } from '@/core/queue/reducer';
+import { useElapsedSecond } from '@/hooks/useElapsedSecond';
+import { useSmoothRatio } from '@/hooks/useSmoothRatio';
 import { usePlayerStore } from '@/stores/player';
 import { useTheme } from '@/theme/ThemeProvider';
 import { ProgressBar } from '@/ui/ProgressBar';
@@ -31,7 +35,16 @@ export function PlaybackProgress({
   const duration = usePlayerStore((state) =>
     resolveDuration(state.duration, selectCurrentTrack(state.queueState)?.duration),
   );
+  const status = usePlayerStore((state) => state.status);
+  const seekRevision = usePlayerStore((state) => state.seekRevision);
+  const trackId = usePlayerStore(
+    (state) => selectCurrentTrack(state.queueState)?.id ?? '',
+  );
   const seek = usePlayerStore((state) => state.seek);
+  const playing = status === 'playing';
+  const resetKey = `${trackId}:${seekRevision}`;
+  const elapsed = useElapsedSecond(position, playing, showTimes, resetKey);
+  const onSeek = useCallback((value: number) => void seek(value), [seek]);
 
   const bar = (
     <ProgressBar
@@ -40,7 +53,10 @@ export function PlaybackProgress({
       max={duration}
       height={height}
       showThumb={showThumb}
-      onSeek={(value) => void seek(value)}
+      onSeek={onSeek}
+      smooth
+      smoothKey={resetKey}
+      smoothPlaying={playing}
     />
   );
 
@@ -49,11 +65,11 @@ export function PlaybackProgress({
   if (layout === 'inline') {
     return (
       <View style={styles.row}>
-        <Text variant="caption" tone="tertiary" style={styles.time}>
-          {formatTime(position)}
+        <Text testID="elapsed-time" variant="caption" tone="tertiary" style={styles.time}>
+          {formatTime(elapsed)}
         </Text>
         <View style={styles.grow}>{bar}</View>
-        <Text variant="caption" tone="tertiary" style={styles.time}>
+        <Text testID="duration-time" variant="caption" tone="tertiary" style={styles.time}>
           {formatTime(duration)}
         </Text>
       </View>
@@ -64,11 +80,11 @@ export function PlaybackProgress({
     <View style={styles.stack}>
       {bar}
       <View style={styles.times}>
-        <Text variant="caption" tone="tertiary">
-          {formatTime(position)}
+        <Text testID="elapsed-time" variant="caption" tone="tertiary">
+          {formatTime(elapsed)}
         </Text>
-        <Text variant="caption" tone="tertiary">
-          -{formatTime(Math.max(0, duration - position))}
+        <Text testID="remaining-time" variant="caption" tone="tertiary">
+          -{formatTime(Math.max(0, duration - elapsed))}
         </Text>
       </View>
     </View>
@@ -76,19 +92,40 @@ export function PlaybackProgress({
 }
 
 /** Non-interactive line used at the bottom of the compact pill. */
-export function CompactPlaybackProgress() {
+export function CompactPlaybackProgress({ paused = false }: { paused?: boolean }) {
   const theme = useTheme();
   const position = usePlayerStore((state) => state.position);
   const duration = usePlayerStore((state) =>
     resolveDuration(state.duration, selectCurrentTrack(state.queueState)?.duration),
   );
+  const status = usePlayerStore((state) => state.status);
+  const seekRevision = usePlayerStore((state) => state.seekRevision);
+  const trackId = usePlayerStore(
+    (state) => selectCurrentTrack(state.queueState)?.id ?? '',
+  );
   const ratio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
+  const progress = useSmoothRatio({
+    ratio,
+    max: duration,
+    resetKey: `${trackId}:${seekRevision}`,
+    // The full player covers this line while open/closing; stop its UI-thread
+    // interpolation during the morph so only the sheet animation runs.
+    playing: status === 'playing' && !theme.reduceMotion && !paused,
+  });
+  const fillStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(0, Math.min(1, progress.value)) }],
+  }));
+
   return (
-    <View style={[styles.compactTrack, { backgroundColor: theme.colors.accentSoft }]}>
-      <View
+    <View
+      testID="compact-playback-progress"
+      style={[styles.compactTrack, { backgroundColor: theme.colors.accentSoft }]}
+    >
+      <Animated.View
         style={[
           styles.compactFill,
-          { width: `${ratio * 100}%`, backgroundColor: theme.colors.accent },
+          { backgroundColor: theme.colors.accent, transformOrigin: 'left' },
+          fillStyle,
         ]}
       />
     </View>
@@ -116,11 +153,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   compactTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     height: 2,
     borderRadius: 1,
     overflow: 'hidden',
   },
   compactFill: {
+    width: '100%',
     height: 2,
     borderRadius: 1,
   },

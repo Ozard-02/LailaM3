@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type LibraryTab = 'albums' | 'artists' | 'playlists' | 'genres';
+export type LibraryTab = 'albums' | 'artists' | 'playlists' | 'genres' | 'mixes';
 
 export interface LibraryScroll {
   offset: number;
@@ -15,6 +15,8 @@ interface BrowseState {
   /** Library tab and its search field. */
   librarySearch: string;
   libraryTab: LibraryTab;
+  /** Selected mood inside the Mixes tab; null means all mixes. */
+  libraryMix: string | null;
   libraryScroll: Partial<Record<LibraryTab, LibraryScroll>>;
   /** Search text per playlist id. */
   playlistFilters: Record<string, string>;
@@ -25,6 +27,7 @@ interface BrowseState {
   setSearchDeep: (deep: boolean) => void;
   setLibrarySearch: (query: string) => void;
   setLibraryTab: (tab: LibraryTab) => void;
+  setLibraryMix: (mix: string | null) => void;
   setLibraryScroll: (tab: LibraryTab, scroll: LibraryScroll) => void;
   setPlaylistFilter: (playlistId: string, query: string) => void;
   addRecentSearch: (query: string) => void;
@@ -45,6 +48,7 @@ export const useBrowseStore = create<BrowseState>((set) => ({
   searchDeep: false,
   librarySearch: '',
   libraryTab: 'albums',
+  libraryMix: null,
   libraryScroll: {},
   playlistFilters: {},
   recentSearches: [],
@@ -53,6 +57,7 @@ export const useBrowseStore = create<BrowseState>((set) => ({
   setSearchDeep: (searchDeep) => set({ searchDeep }),
   setLibrarySearch: (librarySearch) => set({ librarySearch }),
   setLibraryTab: (libraryTab) => set({ libraryTab }),
+  setLibraryMix: (libraryMix) => set({ libraryMix }),
   setLibraryScroll: (tab, scroll) =>
     set((state) => ({ libraryScroll: { ...state.libraryScroll, [tab]: scroll } })),
   setPlaylistFilter: (playlistId, query) =>
