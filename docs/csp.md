@@ -1,12 +1,12 @@
 # Content Security Policy
 
-The CSP is defined in `app/+html.tsx`. It is deliberately restrictive for code,
-but broad for user-configured servers.
+> Status: **living reference** · Last verified 2026-12-03.
 
-**Caveat:** `app.json` uses `web.output: "single"`, and that export does not
-currently emit `+html.tsx`. The policy must be shipped through a custom template
-(or `web.output` must change) before it can be claimed for the single-file build.
-`ROADMAP.md` tracks this as an open hardening item.
+The CSP is defined in `app/+html.tsx` and injected into the `web.output:
+"single"` export by `scripts/inject-web-head.mjs`, which runs as part of
+`npm run build:web`. The export does not emit `+html.tsx` itself, so the script
+is the source of truth for the built single-file HTML. The policy is deliberately
+restrictive for code, but broad for user-configured servers.
 
 ## Current policy
 
@@ -16,12 +16,15 @@ currently emit `+html.tsx`. The policy must be shipped through a custom template
 - `img-src` / `media-src` — `self`, `data:`, `blob:`, and any `http:`/`https:`
   host. Covers and audio must come from the Navidrome/OpenSubsonic instance the
   user configures at runtime, so the host cannot be known at build time.
-- `connect-src` — `self`, any `http:`/`https:` host, and `ws:`/`wss:` for Segue.
+- `connect-src` — `self`, `data:`/`blob:` for local image-to-blob conversion, any
+  `http:`/`https:` host, and `ws:`/`wss:` for Segue.
 - `font-src 'self'` — no remote fonts.
 - `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`.
 - `worker-src 'self' blob:` — the app-shell service worker.
 - `frame-ancestors 'none'` is listed but browsers ignore it in a meta tag; it
   needs an HTTP header. If Laila is served by a reverse proxy, set it there.
+- The E2E suite checks the built `index.html` for the policy, color-scheme,
+  manifest link and apple-touch icon.
 
 ## Why the broad origin list
 

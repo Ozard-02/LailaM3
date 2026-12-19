@@ -1,21 +1,21 @@
 # Motion spec
 
+> Status: **living reference** · Last verified 2026-12-18.
+
 All motion is optional; `prefers-reduced-motion` / system reduce-motion snaps
 transforms to their end state and stops loops. The setting is observed live:
 changing it while the app is open updates the theme without a reload. Durations
 are intentionally short on touch and slightly longer on desktop.
 
-Performance mode forces the same reduced-motion path, removes the player
-backdrop blur and requests covers at 1x. Outside performance mode the artwork
-palette is global; inside it the palette follows only the open player.
-
 | Interaction | Duration / spring | Notes |
 |---|---|---|
 | Press feedback | spring damping 24, stiffness 320 | Scale to `motion.pressScale`; disabled with reduce-motion |
+| Switch thumb | 180 ms timing | Thumb slides 18 px via `translateX`; snaps with reduce-motion |
+| Playback progress | adaptive 200–1200 ms linear, 2 Hz samples | Native Reanimated / web compositor transforms (`scaleX`/`translateX`); duration follows the measured sample interval; seek/track changes snap; pointer target expands to 44 px; the compact mini-player rail pauses its interpolation while the full player overlay is open/closing |
 | Track row swipe reset | spring damping 26, stiffness 320, mass 0.7, overshoot-clamped | Carries the release velocity; commit threshold 58 px / 750 px/s; reduce-motion parks immediately |
 | Mini-player horizontal reset | same release spring | Commit threshold 58 px / 650 px/s |
 | Mini-player vertical snap | same release spring | Down hides, up opens; reduce-motion snaps |
-| Player morph open/close | spring damping 30, stiffness 420, mass 0.6, overshootClamped | Background grows from the pill; artwork/title/play use measured expanded rects; details fade as a pure function of progress; drag 1:1, release past 25% opens; reduce-motion snaps to the endpoint |
+| Player morph open/close | spring damping 30, stiffness 420, mass 0.6, overshootClamped | Background grows from the floating pill; artwork/title/play use measured expanded rects, re-measured after every layout/window change; surface, scrim and details fade on a separate 140 ms timing (threshold-driven, matching open and close) while the spring drives position/scale only; drag 1:1, release past 25% opens; reduce-motion snaps to the endpoint |
 | Queue sheet open/close | spring damping 30, stiffness 380, mass 0.7, overshootClamped | Drag is 1:1; release past 28% opens, below 78% closes; velocity 600/650; reduce-motion snaps |
 | Cover swipe | 150 ms exit timing, release spring enter | 58 px / 650 px/s; travel is the stage width (clipped split/wide) or half viewport plus half cover (phone); next enters from the right, previous from the left; reduce-motion commits without the slide |
 | Marquee | 4.5 s initial pause, 9–18 s scroll, 6 s end pause | Two-copy seamless loop; static with reduce-motion, backgrounded, or while the full player covers the pill |
@@ -40,7 +40,10 @@ palette is global; inside it the palette follows only the open player.
 ## Performance rules
 
 - Keep 2 Hz playback position updates in leaf components (`PlaybackProgress`);
-  never subscribe the full player or mini bar to position.
+  never subscribe the full player or mini bar to position. The fill/thumb
+  interpolates between samples on the UI thread (web: compositor transforms);
+  the numeric timer is scheduled to whole seconds, not to the engine's sample
+  boundaries.
 - Pre-mount surfaces that need measurement before the gesture starts.
 - Keep `useAnimatedReaction` count per surface low, with JS state changes only
   at thresholds.

@@ -1,5 +1,9 @@
 # Library performance — 1000+ albums
 
+> Status: **living baseline** · Last verified 2026-12-19. Earlier sections are
+> historical measurements from 2026-11-04…10; current test baselines live in
+> `docs/testing.md`.
+
 Repeatable profiler for the Library's offset pagination and grid rendering.
 
 ## What it measures
@@ -208,3 +212,23 @@ not rebuild the theme context or re-arm the palette grace timer.
   for now, so this is a regression check rather than a blocker.
 - Consider a smaller first page on very large libraries if the initial query
   ever becomes the bottleneck; the current 120/page is fine at 5k.
+
+## Later passes — 2026-11-10 → 2026-12-19
+
+- Search haystacks are folded once per data change; Library search and Downloads
+  are virtualised; queue/Segue/sheet quadratic scans were removed; coalesced
+  persistence skips unchanged subsets.
+- Offline storage moved to SQLite (M1–M3): 100k-track host benchmark hydrate
+  ~328 ms, first/deep pages ~1.4/3.4 ms, offline song search ~34 ms; payload
+  snapshots, collection sidecars and paged collection reads avoid loading the
+  full index on Android. Web keeps JSON/localStorage behind the same contracts.
+- Player progress splits 2 Hz engine samples from leaf-level interpolation and
+  whole-second timer labels; the mini-player rail pauses interpolation while the
+  full player is open.
+- Library grid and search use one persistent virtualised list on web; player
+  morph re-measures only on layout/track changes and moves JS work out of the
+  close spring.
+- Latest baseline (2026-12-19): 435 unit tests in 68 files; 94 default E2E,
+  11 smoke; production web export builds with CSP/head injection. Re-measure
+  web bundle size and device timings after the SQLite/M3 and UI passes when a
+  new profile is needed.

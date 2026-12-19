@@ -1,5 +1,8 @@
 # DLNA / UPnP speakers
 
+> Status: **implemented and verified on a real smart TV** · Last verified
+> 2026-11-25.
+
 Android-only output target for local smart speakers, TVs and AV receivers that
 expose UPnP `MediaRenderer:1`. Web cannot do this: browsers have no raw
 multicast sockets, so the Devices screen shows an explanatory note there.
@@ -55,4 +58,4 @@ The player store keeps its queue model authoritative while casting:
   casting), not the renderer.
 - Cast state is in-memory; restarting the app does not stop a renderer that is
   already playing.
-- A real DLNA speaker/TV pass is still pending; the web path is a no-op.
+- Verified on a real smart TV (2026-11-25); the web path is a no-op.

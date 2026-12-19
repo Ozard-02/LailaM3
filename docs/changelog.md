@@ -3,6 +3,132 @@
 Dated implementation history. Current status and priorities live in
 `ROADMAP.md`; test commands and matrices live in `docs/testing.md`.
 
+## 2026-12-18
+
+Library search focus retention, player polish and final floating chrome.
+
+- Library keeps one persistent `VirtualList` across browse tabs and search so the
+  header search input never unmounts; the restored query shows complete results
+  without a partial frame, and focus/keyboard state survives query clearing.
+- Player close restored threshold-timed 140 ms surface/scrim/details fades while
+  the spring drives position/scale; the compact progress rail pauses while the
+  full player is open.
+- Removed the mini-player swipe hint text and dropped the dead non-compact bar
+  branch; the floating mini-player pill stays above the bottom tabs.
+- Test baseline: 435 unit tests, 94 default E2E checks, 11 smoke checks.
+
+## 2026-12-16
+
+UI preview: radius ladder, docked wide bar and phone merged dock experiments.
+
+- Radius tokens standardised: artwork 10, card 16, sheet 22, pill full. Sheets,
+  cards, artwork, rows, skeletons and controls moved off ad-hoc radii.
+- Docked wide bar and merged phone player+tabs concepts were previewed and
+  rejected/reverted; the floating pill + tabs layout stays everywhere.
+- Radius ladder and floating-pill geometry coverage added to UI E2E.
+
+## 2026-12-15
+
+Settings hub, multi-server services and UI resilience.
+
+- Settings split into an adaptive hub with a two-pane wide layout
+  (`app/(main)/settings/`): Account, Playback, Downloads and storage,
+  Appearance, Gestures, About. Drafts and focus survive crossing the two-pane
+  threshold.
+- Account → Services shows Navidrome and Segue status with auto-discovered hub
+  details; manual hub URL stays under Advanced unless discovery fails.
+- Multi-server login adds the same username/password to several servers in one
+  pass and reports per-server results; auth server verification is deduped and
+  sessions/caches are per-server.
+- UI resilience: rotation-safe player morph, cover-size/short landscape player,
+  light-theme soft surfaces, 44 px targets, bucketed covers, persistent mini
+  player, two-pane Settings persistence, Lilac accent, and a steady 60 fps
+  player close on SM-X730.
+
+## 2026-12-05
+
+Smart playlists on Home.
+
+- Server playlists tagged `#laila-smart:<key>` are shown as an ordered,
+  scrollable pill row on Home (`Laila · ` prefix stripped) and hidden from the
+  normal Home/Library playlist grids. The app only reads them.
+- Documentation index and status pages refreshed.
+
+## 2026-12-04
+
+Storage recovery hardening and stats fixes.
+
+- SQLite M4 recovery verified on SM-F766B: corrupt database showed the recovery
+  gate; restore kept queue/pins and a `-before-restore` copy; rebuild kept
+  albums/audio and backups while resetting queue/pins/settings.
+- Pre-migration/routine backups, dirty migration marker, clean-shutdown health
+  checks, read-only diagnostics and backup exclusion fixed for plain paths and
+  `file://` URIs.
+- Listening time displays in minutes; Navidrome `/api/song` uses the `_filters`
+  query parameter; playback timer/progress smoothing landed.
+
+## 2026-12-03
+
+Listening stats, mood mixes, SQLite M3, CSP and accessibility.
+
+- Listening stats Phase 1: `/api/scrobble` history through the existing
+  Navidrome JWT, stats screen with periods, top lists, clock, months and streak.
+- Phase 2: OpenSubsonic `reportPlayback` with 30 s heartbeat, pause/resume,
+  seek detection and `ignoreScrobble=true`; classic scrobble unchanged.
+- Phase 3: precise Segue session merge (exact listened time, skips, devices)
+  when the hub advertises stats; scrobble-only periods keep the estimate.
+- Library Mixes filter and mood-mix generation (`#laila-mix[:mood]` playlists)
+  from the last year of history, plus Home Stats entry.
+- SQLite M3 storage: queue, pins, exclusions and settings in `laila.db`
+  (schema v7); queue persistence moved out of the player JSON blob.
+- Web CSP shipped in the single export via `scripts/inject-web-head.mjs`;
+  queue Move up/down actions and Alt+Arrow reorder accessibility; Segue queue
+  command validation and stable device names; one-ABI Android release scripts.
+- Weekly two-slot SQLite backups, explicit recovery gate with latest-backup
+  restore and rebuild from downloaded files.
+
+## 2026-11-29
+
+SQLite M3 and UI polish.
+
+- Queue persisted to SQLite schema v3 (shared repository, batched diff writes,
+  legacy `laila.player` import once, web JSON behind the same contract).
+- Pins, exclusions and settings repositories; per-server `server_preferences`.
+- Playlist covers verified against real Navidrome on SM-X730 and SM-F766B via
+  native multipart upload; server stats/mixes and Android shortcuts docs synced.
+- Heading hierarchy, contrast tokens, UI rhythm/Downloads summary polish.
+
+## 2026-11-26
+
+SQLite M2 paged offline reads and Android shortcuts.
+
+- Compact offline lookup, paged Downloads, aggregate album/artist/genre/
+  playlist queries and folded `search_text` search; sidecar manifest recovery.
+- Node 22 `node:sqlite` repository tests and 100k host benchmark.
+- Local `modules/shortcuts` Android module, `withAndroidShortcuts` config plugin,
+  `app/shuffle.tsx` and pending-shortcut handling; static Shuffle library and
+  pinned-playlist shortcuts for launcher/Routines.
+
+## 2026-11-25
+
+Playlist covers, SQLite M0/M1 and misc fixes.
+
+- Server-side playlist cover upload via Navidrome JWT, native multipart client,
+  one-time password sheet and remembered JWT session; album artwork stays
+  read-only.
+- SQLite M0 benchmark harness and M1 offline index migration (`laila.offline`
+  imported once); schema/migrations and health checks.
+- Offline collection grouping preserved through sidecar manifests after index
+  loss; Android shortcuts doc and API error logging.
+
+## 2026-11-24
+
+Parallel E2E and local cover picker experiment.
+
+- E2E suite runs fully parallel with one mock server per worker and seeded auth;
+  local album-cover picker was later removed in favour of server-side playlist
+  covers only.
+
 ## 2026-11-23
 
 Playlist management, browse state and multi-select.
@@ -60,7 +186,7 @@ Lyrics landscape alignment and cover swipe.
   clipped to its own stage so it never slides over the lyric column.
 - E2E covers the column centring, the 38% cap and the lyrics cover swipe.
 
-Public release updated with the non-plugin upstream work of 2026-11-13…22.
+Public release updated with upstream work of 2026-11-13…22.
 
 ### Performance mode
 
@@ -185,9 +311,8 @@ Public release updated with the non-plugin upstream work of 2026-11-13…22.
 
 ## 2026-11-10
 
-- Project licensed under MIT. The public repository starts from the local Media3
-  engine; `@rntp/player` is no longer a dependency. Device validation is tracked
-  in `docs/testing.md`.
+- Project licensed under MIT. The public repository uses the local Media3
+  audio engine; device validation is tracked in `docs/testing.md`.
 - Web/tablet navigation is a 76 px icon rail: larger 56 px target buttons and 26 px
   icons, no app name/brand and no server card. Safe-area padding keeps the first
   icon below the tablet status bar.
@@ -320,7 +445,7 @@ Public release updated with the non-plugin upstream work of 2026-11-13…22.
   release past 75% snaps it open.
 - Rebuilt `MarqueeText` as a seamless two-copy loop; width is measured through a
   hidden horizontal ScrollView so it works on native and web.
-- Synced the native RNTP queue with `setMediaItems`, which restores the Android
+- Synced the native queue with the UI queue items, restoring the Android
   notification previous/next buttons (queue size is no longer 1).
 - Reduced the horizontal swipe rebound with a 170 ms timing reset.
 - Intercepted native auto-advance so title/cover/lyrics follow the track that
@@ -370,7 +495,7 @@ Public release updated with the non-plugin upstream work of 2026-11-13…22.
 - Added Subsonic client and auth store.
 - Added library, search, album, artist, playlist, genre screens.
 - Added pure queue reducer + tests and Zustand player store.
-- Added web audio adapter and native RNTP v5 adapter.
+- Added web audio adapter and native audio adapter.
 - Added player modal, queue modal, drag-and-drop + keyboard fallback.
 - Added mock Subsonic server with generated covers and WAV audio.
 - Verified web build and main flows with Playwright at desktop and mobile sizes.
